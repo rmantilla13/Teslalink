@@ -58,12 +58,30 @@ export class FleetClient implements VehicleDataSource {
     return snapshotFromVehicleData(raw, now);
   }
 
-  private async get<T>(path: string, query: Record<string, string>, kind: RequestInfo["kind"], retried = false): Promise<T> {
+  /** Superchargers and destination chargers near the car, with free stalls (raw; see extras.ts). */
+  nearbyChargingSites(vin: string): Promise<unknown> {
+    return this.get<unknown>(`/api/1/vehicles/${encodeURIComponent(vin)}/nearby_charging_sites`, {}, "data");
+  }
+
+  /** The release notes of the car's software (raw; see extras.ts). */
+  releaseNotes(vin: string): Promise<unknown> {
+    return this.get<unknown>(`/api/1/vehicles/${encodeURIComponent(vin)}/release_notes`, {}, "data");
+  }
+
+  /** Whether each car has TeslaLink's key and needs signed commands (raw; see extras.ts). A read,
+   *  though Tesla takes it as a POST. */
+  fleetStatus(vins: string[]): Promise<unknown> {
+    return this.get<unknown>("/api/1/vehicles/fleet_status", {}, "data", false, { vins });
+  }
+
+  private async get<T>(path: string, query: Record<string, string>, kind: RequestInfo["kind"], retried = false, body?: unknown): Promise<T> {
     const qs = new URLSearchParams(query).toString();
     const url = `${FLEET_API_BASE[this.region]}${path}${qs ? `?${qs}` : ""}`;
     const token = retried ? await this.tokens.forceRefresh() : await this.tokens.validAccessToken();
     const res = await this.fetchFn(url, {
-      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
     this.onRequest?.({ path, status: res.status, kind });
@@ -76,7 +94,7 @@ export class FleetClient implements VehicleDataSource {
     }
     switch (res.status) {
       case 401:
-        if (!retried) return this.get<T>(path, query, kind, true);
+        if (!retried) return this.get<T>(path, query, kind, true, body);
         throw new FleetError("token_expired", "Tesla needs you to sign in again.", 401);
       case 408: throw new FleetError("vehicle_unavailable", "The car is asleep or offline.", 408);
       case 412: throw new FleetError("not_registered_in_region", "TeslaLink isn't registered in this Tesla region yet.", 412, null, text.slice(0, 500));

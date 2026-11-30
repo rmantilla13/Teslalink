@@ -1,7 +1,7 @@
 // GET /api/tesla/accounts: the user's Tesla accounts, their cars, and this month's API cost.
 
 import { adminClient, guarded, json, userFrom } from "../_lib/supabase.js";
-import { PRICE_PER_DATA_REQUEST, PRICE_PER_WAKE } from "../_lib/tesla.js";
+import { grantedScopes, PRICE_PER_DATA_REQUEST, PRICE_PER_WAKE } from "../_lib/tesla.js";
 
 export async function GET(req: Request): Promise<Response> {
   return guarded(async () => {
@@ -14,6 +14,7 @@ export async function GET(req: Request): Promise<Response> {
       db.from("api_usage").select("data_requests,wake_requests").eq("user_id", user.id).gte("day", new Date().toISOString().slice(0, 8) + "01"),
       db.from("user_settings").select("time_zone").eq("user_id", user.id).maybeSingle(),
     ]);
+    const scopes = await Promise.all((accounts ?? []).map((a) => grantedScopes(db, a.id as string).catch(() => null)));
     const dataRequests = (usage ?? []).reduce((s, u) => s + (u.data_requests as number), 0);
     const wakeRequests = (usage ?? []).reduce((s, u) => s + (u.wake_requests as number), 0);
     const cost = dataRequests * PRICE_PER_DATA_REQUEST + wakeRequests * PRICE_PER_WAKE;
@@ -21,8 +22,10 @@ export async function GET(req: Request): Promise<Response> {
     const daysInMonth = new Date(now.getUTCFullYear(), now.getUTCMonth() + 1, 0).getDate();
     const elapsed = (now.getUTCDate() - 1) + now.getUTCHours() / 24;
     return json({
-      accounts: (accounts ?? []).map((a) => ({
+      accounts: (accounts ?? []).map((a, i) => ({
         id: a.id, email: a.email, name: a.name, region: a.region, status: a.status, statusDetail: a.status_detail,
+        // Whether the account granted the command scopes (Grant control access).
+        controlAccess: scopes[i]?.includes("vehicle_cmds") ?? false,
         vehicles: (vehicles ?? []).filter((v) => v.account_id === a.id).map((v) => ({ vin: v.vin, displayName: v.display_name, pollingEnabled: v.polling_enabled, pollError: v.poll_error })),
       })),
       usage: { dataRequests, wakeRequests, estimatedCost: cost, projectedCost: elapsed > 0.5 ? (cost / elapsed) * daysInMonth : cost },

@@ -35,8 +35,9 @@ own logic, ported from the Swift core.
   only by the server (service role). Tesla tokens are encrypted by the app and sit in a table
   with RLS on and no policies, so only the service role can read them.
 - **`web/api/`**: Vercel functions: Tesla sign-in (server-side code exchange with the client
-  secret), the poller, checking an account for new cars, and the owner's setup (which settings
-  are missing, and registering the site with Tesla).
+  secret), the poller and Refresh now (sharing `_lib/poller.ts`), checking an account for new
+  cars and for TeslaLink's virtual key, nearby chargers and release notes on request, and the
+  owner's setup (which settings are missing, and registering the site with Tesla).
 
 ## The poller and what it costs
 
@@ -70,9 +71,16 @@ pricing category is known; assumes every call is a billed data request):
 | Sentry keeping it awake at home, 12 h a day | every 15 min | ~1,400 | ~$2.90 |
 | **Total** | | **~13,600** | **~$27, minus the $10 credit** |
 
-These are the server's defaults (`SERVER_DEFAULTS` in `web/api/cron/poll.ts`), sparser than the
+These are the server's defaults (`SERVER_DEFAULTS` in `web/api/_lib/poller.ts`), sparser than the
 iOS logger's: checking a sleeping car every 2 minutes, as the iOS defaults do, would cost about
 $43 a month on its own. Each person can override any interval in `user_settings.logger_settings`.
+
+**Refresh now** (the Car screen's Refresh) reads one car straight away instead of at its next
+scheduled reading, through the same lease and request counting as the poller. It never wakes the
+car: an asleep car only gets a connection check. A car that's awake gets a full reading, and since
+someone is looking, the logger then keeps reading it every 2 minutes for up to 15 (about seven
+requests, roughly $0.014) before letting it sleep again. At most one refresh per car every 30
+seconds.
 
 Known limit: a drive that starts while the car is asleep is picked up late, by up to the idle
 check interval. Tesla's Fleet Telemetry (streaming, about $0.007 per car-hour) fixes that and
@@ -203,6 +211,31 @@ Supabase's default Site URL, `http://localhost:3000`.
    screen. Within a few minutes the car's state and battery fill in, the Vercel runtime logs show
    `/api/cron/poll` polling it, and Settings › Logging cost starts counting requests.
 
+## Car controls (next)
+
+The site reads only, for now. Controls (lock and unlock, climate, charging, Sentry, frunk and
+trunk, flash and honk) are planned; both linked cars, like most cars today, accept only commands
+signed with TeslaLink's private key, through `POST /api/1/vehicles/{vin}/signed_command`.
+
+What the owner does first (the site helps with each):
+1. In developer.tesla.com › the app › API & Scopes, add **Vehicle Commands** and **Vehicle
+   Charging Management**.
+2. Put the private key the site's public key belongs to into Vercel, from the Mac:
+   `cd ~/TeslaLink/web && vercel env add TESLA_PRIVATE_KEY production --sensitive < ../private-key.pem`.
+   It must be this key: its public half is the one registered with Tesla.
+3. Settings › Tesla accounts › **Grant control access**: signs in to Tesla again, asking for the
+   command scopes. "Car controls: access granted" shows when it worked.
+4. Add TeslaLink's key to each car: open `https://tesla.com/_ak/teslalink.vercel.app` on the phone
+   and approve it in the Tesla app. **Check keys** shows which cars have it.
+
+How it'll be built: the Vehicle Command Protocol (session handshake, signed messages) ported from
+Tesla's `vehicle-command` repository (Apache-2.0, with its notice), with protobuf code generated
+from its `.proto` files and tests against its fixtures before anything reaches a car. Commands are
+for the owner only; unlocking, opening the frunk or trunk and turning Sentry off ask for
+confirmation; a sleeping car is woken (a billed wake) only when the owner says so; every command
+is recorded in an audit table. Remote start stays out. The first commands on the real cars are
+the owner's to send, starting with something harmless like flashing the lights.
+
 ## Status (2026-11-30)
 
 Done:
@@ -241,10 +274,24 @@ Done:
   without a sign-in or the cron secret. Supabase accepts the publishable key the server checks
   sign-ins with.
 
+- **Live**: signed in, registered with Tesla in North America, one account linked with two cars
+  (a 2022 Model Y and a 2024 Model 3); the poller read both within a minute of linking
+  (2026-11-30), with their requests counted.
+- **Car screen around live data**: how fresh the reading is and when the next one comes (ticking),
+  Refresh now, a "Right now" panel with everything the latest reading says (driving or charging
+  figures when that's what the car is doing, battery, cabin, tires, odometer, software and why
+  it's awake), and no empty week tiles for a car that's just been linked. On request, from Tesla:
+  nearby Superchargers with their free stalls, and the software's release notes. Checked in a
+  browser with the two cars' real latest readings at desktop and phone widths.
+- **Getting ready for controls**: Settings shows whether each account granted control access,
+  Grant control access asks for the command scopes, and Check keys asks Tesla which cars have
+  TeslaLink's key.
+
 Not done or not verified:
-- The server has **never run** against real data: the owner's settings (step 2) aren't in yet,
-  so the Postgres store's queries, the email sign-in round trip, Tesla sign-in, registration and
-  the poller are type-checked and unit-tested only. Step 5 is the first real test.
+- **Refresh now, the extras and Check keys** haven't run against Tesla yet. Tesla doesn't
+  document the nearby-chargers, release-notes or fleet-status answers field by field, so their
+  parsers take what's there and well-typed (`web/src/core/fleet/extras.ts`).
+- **Car controls**: not built yet (see Car controls above).
 - Tesla doesn't document what the registration check returns for an unregistered domain; the
   site takes a 404 to mean "not registered".
 - Vercel's function build logs harmless TypeScript notes (it can't find the `node` and

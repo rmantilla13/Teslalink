@@ -106,11 +106,14 @@ export function snapshotFromVehicleData(v: RawVehicleData, receivedAt: number): 
     s.chargeLimitSoc = c.charge_limit_soc ?? null;
     s.chargeEnergyAddedKwh = c.charge_energy_added ?? null;
     s.chargerPowerKw = c.charger_power ?? null;
-    s.chargerVoltage = c.charger_voltage ?? null;
-    s.chargerActualCurrent = c.charger_actual_current ?? null;
+    // Unplugged cars still report a couple of volts of noise; only a connected charger has a reading.
+    const plugged = s.chargingState != null && s.chargingState !== "Disconnected";
+    s.chargerVoltage = plugged ? c.charger_voltage ?? null : null;
+    s.chargerActualCurrent = plugged ? c.charger_actual_current ?? null : null;
     s.chargerPhases = c.charger_phases ?? null;
     s.fastChargerPresent = c.fast_charger_present ?? null;
-    s.fastChargerType = c.fast_charger_type ?? null;
+    // "<invalid>" is how Tesla says there's no fast charger.
+    s.fastChargerType = c.fast_charger_type && !/^<.*>$/.test(c.fast_charger_type) ? c.fast_charger_type : null;
     s.minutesToFullCharge = c.minutes_to_full_charge ?? null;
     s.chargePortDoorOpen = c.charge_port_door_open ?? null;
   }

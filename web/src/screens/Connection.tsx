@@ -2,7 +2,7 @@
 // costs, and who's signed in.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type AccountsResponse, type PartnerRegion, type SetupResponse, type TeslaRegion } from "../data/api";
+import { api, ApiError, type AccountsResponse, type KeysResponse, type PartnerRegion, type SetupResponse, type TeslaRegion } from "../data/api";
 import { supabase } from "../data/liveSource";
 import { Button, Empty, Notice, Panel, Segmented, StateChip, type Tone } from "../ui/components";
 
@@ -26,6 +26,7 @@ export function Connection({ email }: { email: string | null }) {
   const [info, setInfo] = useState<string | null>(null);
   const [region, setRegion] = useState<TeslaRegion>(suggestedRegion);
   const [busy, setBusy] = useState(false);
+  const [keys, setKeys] = useState<Record<string, KeysResponse | string>>({});
   const notice = new URLSearchParams(location.search).get("tesla");
 
   const load = useCallback(() => api.accounts().then((d) => {
@@ -36,15 +37,25 @@ export function Connection({ email }: { email: string | null }) {
   }, (e: Error) => setError(e.message)), []);
   useEffect(() => { void load(); }, [load]);
 
-  const connect = async (reconnectId?: string, r = region) => {
+  const connect = async (reconnectId?: string, r = region, control = false) => {
     setBusy(true);
     setError(null);
     try {
-      const { url } = await api.connect(r, reconnectId);
+      const { url } = await api.connect(r, reconnectId, control);
       location.assign(url);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
+    }
+  };
+
+  const checkKeys = async (accountId: string) => {
+    setKeys((k) => ({ ...k, [accountId]: "Asking Tesla…" }));
+    try {
+      const r = await api.keys(accountId);
+      setKeys((k) => ({ ...k, [accountId]: r }));
+    } catch (e) {
+      setKeys((k) => ({ ...k, [accountId]: (e as Error).message }));
     }
   };
 
@@ -90,10 +101,21 @@ export function Connection({ email }: { email: string | null }) {
                       Log {v.displayName}{v.pollError ? ` · last error: ${v.pollError}` : ""}
                     </label>
                   ))}
+                  <span className="row__sub" style={{ whiteSpace: "normal" }}>
+                    Car controls: {a.controlAccess ? "access granted" : "not granted yet"}
+                  </span>
+                  <KeyList result={keys[a.id]} />
                   <span style={{ display: "flex", gap: "var(--space-2)", marginTop: 6, flexWrap: "wrap" }}>
                     {a.status === "needs_reconnect"
-                      ? <Button onClick={() => void connect(a.id, a.region)} disabled={busy}>Reconnect</Button>
+                      ? <Button onClick={() => void connect(a.id, a.region, a.controlAccess)} disabled={busy}>Reconnect</Button>
                       : <Button variant="secondary" onClick={() => void checkForCars(a.id)} disabled={busy}>Check for cars</Button>}
+                    {!a.controlAccess && a.status !== "needs_reconnect" && (
+                      <Button variant="secondary" onClick={() => void connect(a.id, a.region, true)} disabled={busy}
+                        title="Signs in to Tesla again, asking for the command scopes. Add them to your app at developer.tesla.com first.">
+                        Grant control access
+                      </Button>
+                    )}
+                    <Button variant="ghost" onClick={() => void checkKeys(a.id)}>Check keys</Button>
                     <Button variant="danger" onClick={async () => {
                       if (!confirm(`Stop logging ${a.email ?? "this account"}'s cars? Their history stays.`)) return;
                       await api.disconnect(a.id).catch((e: Error) => setError(e.message));
@@ -200,6 +222,29 @@ function ServerSetup() {
         </>
       )}
     </Panel>
+  );
+}
+
+/** Whether each car has TeslaLink's virtual key (car controls need it), with the link that adds it. */
+function KeyList({ result }: { result: KeysResponse | string | undefined }) {
+  if (result == null) return null;
+  if (typeof result === "string") return <span className="row__sub" style={{ whiteSpace: "normal" }}>{result}</span>;
+  const missing = result.cars.some((c) => c.paired !== true);
+  return (
+    <span className="row__sub" style={{ display: "flex", flexDirection: "column", gap: 2, whiteSpace: "normal" }}>
+      {result.cars.map((c) => (
+        <span key={c.vin}>
+          {c.displayName}: {c.paired ? "TeslaLink's key is on the car" : c.paired === false ? "no TeslaLink key yet" : "Tesla didn't say"}
+          {c.protocolRequired ? " · signed commands only" : ""}
+        </span>
+      ))}
+      {missing && (
+        <span>
+          On your phone, open <a href={result.pairingLink} target="_blank" rel="noreferrer">{result.pairingLink.replace(/^https:\/\//, "")}</a> and
+          approve the key in the Tesla app, then check again.
+        </span>
+      )}
+    </span>
   );
 }
 

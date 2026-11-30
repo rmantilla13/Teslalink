@@ -3,8 +3,9 @@
 // counting billed requests.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { FleetRegion } from "../../src/core/fleet/accounts.js";
+import { claimsFromJWT, type FleetRegion } from "../../src/core/fleet/accounts.js";
 import { refreshTokens, tokenExpired, type AccessTokenProvider, type FleetAppConfig, type OAuthToken } from "../../src/core/fleet/auth.js";
+import { FleetClient } from "../../src/core/fleet/client.js";
 import { open, seal } from "./crypto.js";
 import type { PartnerApp } from "./partner.js";
 import { setting } from "./supabase.js";
@@ -110,6 +111,21 @@ export class AccountTokens implements AccessTokenProvider {
       throw e;
     }
   }
+}
+
+/** What the account let TeslaLink do (its access token's scopes), e.g. vehicle_cmds for control.
+ *  Read from the stored token, which may have expired: the claim is still there. */
+export async function grantedScopes(db: SupabaseClient, accountId: string): Promise<string[] | null> {
+  const t = await loadTokens(db, accountId);
+  return t ? claimsFromJWT(t.accessToken)?.scopes ?? null : null;
+}
+
+/** A Fleet API client for one of a person's linked accounts, its requests counted against a car. */
+export function accountClient(db: SupabaseClient, account: { id: string; user_id: string; region: FleetRegion }, usage: { counter: UsageCounter; vehicleId: number } | null, req?: Request): FleetClient {
+  return new FleetClient({
+    region: account.region, tokens: new AccountTokens(db, account.id, account.user_id, teslaApp(account.region, req)),
+    onRequest: usage ? (i) => usage.counter.add(usage.vehicleId, account.user_id, i.status) : undefined,
+  });
 }
 
 /** Counts billed Fleet API requests per vehicle and day, flushed to api_usage. The poller flushes

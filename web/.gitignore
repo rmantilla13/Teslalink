@@ -6,3 +6,6 @@
 # Supabase CLI working files
 supabase/.temp/
 supabase/.branches/
+
+# Local check pages with sample or real data; never committed
+/_*.html

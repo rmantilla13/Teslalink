@@ -4,7 +4,8 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/cron/poll.ts": { "maxDuration": 60 }
+    "api/cron/poll.ts": { "maxDuration": 60 },
+    "api/vehicles/refresh.ts": { "maxDuration": 60 }
   },
   "crons": [
     { "path": "/api/cron/poll", "schedule": "* * * * *" }

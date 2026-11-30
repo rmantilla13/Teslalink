@@ -57,10 +57,11 @@ export const photoURL = (p: VehiclePhoto) => `/vehicles/${p.key}.webp`;
 
 // Wheel names tell the generations apart better than the model year, which overlaps by market
 // (a Shanghai-built Model 3 of model year 2023 can already be the 2024 design). The older names
-// come from the Fleet API's vehicle_config.wheel_type (as in the configurator table); the newer
-// ones (Photon, Nova, Warp, Crossflow, Helix) are the wheels' public names and haven't been seen
-// in a real response yet, so the model year still decides when nothing matches.
-const NEWER_WHEELS = { model3: /photon|nova|warp/i, modely: /aperture|crossflow|helix/i };
+// come from the Fleet API's vehicle_config.wheel_type (as in the configurator table). Of the newer
+// ones only Glider18 (a 2024 Model 3, 2026-11-30) has been seen in a real response; the rest
+// (Photon, Nova, Warp, Aperture, Crossflow, Helix) are the wheels' public names, so the model year
+// still decides when nothing matches.
+const NEWER_WHEELS = { model3: /glider|photon|nova|warp/i, modely: /aperture|crossflow|helix/i };
 const OLDER_WHEELS = { model3: /pinwheel|aero|stiletto|sport|uberturbine/i, modely: /gemini|apollo|induction|uberturbine/i };
 // First model year of the current design. Model Y's 2025 also covers some late older-design
 // cars, but most 2025 cars are the new design.
@@ -107,7 +108,8 @@ const LEGACY_CROP = { x: 0.05, y: 0.22, w: 0.89, h: 0.57 };
  *  interior are required, so these use the standard trim's body and the black interior (barely
  *  visible from outside). Only the standard 18-inch wheels' codes are known; other wheels get them. */
 const CURRENT = {
-  model3: { trim: "MT367", interior: "IBB8", view: "STUD_FRONT34", wheels: [[/photon/i, "W38C"]] as [RegExp, string][] },
+  // The Fleet API calls the 2024 Model 3's 18-inch wheel "Glider18" (seen 2026-11-30); tesla.com calls it Photon.
+  model3: { trim: "MT367", interior: "IBB8", view: "STUD_FRONT34", wheels: [[/glider|photon/i, "W38C"]] as [RegExp, string][] },
   modely: { trim: "MTY97", interior: "IBB6", view: "FRONT34", wheels: [[/aperture/i, "WY18P"]] as [RegExp, string][] },
 };
 const CURRENT_CROP = { x: 0.21, y: 0.24, w: 0.59, h: 0.48 };

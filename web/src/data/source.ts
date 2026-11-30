@@ -20,6 +20,13 @@ export interface CarStatus {
   updatedAt: Millis | null;
   /** Why the car isn't being left to sleep (sentry, climate, user present...), if anything. */
   sleepBlocker?: string | null;
+  /** When the server reads the car next, and why the last reading failed, if it did. */
+  nextPollAt?: Millis | null;
+  pollError?: string | null;
+  /** Whether the server logs this car (paused in Settings, or its account disconnected). */
+  logging?: boolean;
+  /** When TeslaLink started logging this car. */
+  since?: Millis | null;
 }
 
 export interface RangeQuery {
@@ -44,6 +51,8 @@ export interface DataSource {
   exportJSON(): Promise<string>;
   /** Called whenever new data lands (a poll, an edit). Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void;
+  /** Forgets what's cached and tells the screens to load again (after Refresh now). */
+  reload(): void;
   /** Stops timers and subscriptions. */
   close(): void;
 }

@@ -22,6 +22,8 @@ export interface VehicleRow {
   sleep_blocker: string | null;
   poll_error: string | null;
   polling_enabled: boolean;
+  next_poll_at: string | null;
+  created_at: string;
   account_id: string | null;
 }
 

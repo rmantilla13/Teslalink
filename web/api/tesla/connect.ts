@@ -1,7 +1,7 @@
 // POST /api/tesla/connect {region, reconnectAccountId?} → {url}: starts Tesla's sign-in.
 
 import type { FleetRegion } from "../../src/core/fleet/accounts.js";
-import { authorizationURL, generatePKCE } from "../../src/core/fleet/auth.js";
+import { authorizationURL, DEFAULT_SCOPES, generatePKCE } from "../../src/core/fleet/auth.js";
 import { adminClient, guarded, isOwner, json, userFrom } from "../_lib/supabase.js";
 import { teslaApp } from "../_lib/tesla.js";
 
@@ -10,10 +10,13 @@ export async function POST(req: Request): Promise<Response> {
     const user = await userFrom(req);
     if (!user) return json({ error: "Sign in first." }, 401);
     if (!isOwner(user)) return json({ error: "This TeslaLink site logs only its owner's cars. Ask the owner to add your email to OWNER_EMAILS." }, 403);
-    const body = (await req.json().catch(() => ({}))) as { region?: string; reconnectAccountId?: string };
+    const body = (await req.json().catch(() => ({}))) as { region?: string; reconnectAccountId?: string; control?: boolean };
     const region = body.region as FleetRegion;
     if (region !== "na" && region !== "eu" && region !== "cn") return json({ error: "Choose a Tesla region." }, 400);
     const app = teslaApp(region, req); // before saving anything: says which setting is missing, if one is
+    // Control asks for the command scopes too. The developer app must list them first, or Tesla's
+    // sign-in refuses, so only "Grant control access" asks.
+    if (body.control) app.scopes = [...DEFAULT_SCOPES, "vehicle_cmds", "vehicle_charging_cmds"];
 
     const db = adminClient();
     if (body.reconnectAccountId) {

@@ -23,7 +23,7 @@ export function supabase(): SupabaseClient {
   return client;
 }
 
-const VEHICLE_COLUMNS = "id,user_id,vin,display_name,config,efficiency_kwh_per_km,latest_state,latest_snapshot,last_seen_at,sleep_blocker,poll_error,polling_enabled,account_id";
+const VEHICLE_COLUMNS = "id,user_id,vin,display_name,config,efficiency_kwh_per_km,latest_state,latest_snapshot,last_seen_at,sleep_blocker,poll_error,polling_enabled,next_poll_at,created_at,account_id";
 const PAGE = 1000; // PostgREST returns at most 1,000 rows per request by default.
 
 /** Logger states (core) in the words the chip uses. */
@@ -83,6 +83,8 @@ export class LiveSource implements DataSource {
     return {
       vin, state: carState(r?.latest_state), snapshot: r?.latest_snapshot ?? null,
       updatedAt: r?.last_seen_at ? Date.parse(r.last_seen_at) : null, sleepBlocker: r?.sleep_blocker ?? null,
+      nextPollAt: r?.next_poll_at ? Date.parse(r.next_poll_at) : null, pollError: r?.poll_error ?? null,
+      logging: r ? r.polling_enabled && r.account_id != null : false, since: r?.created_at ? Date.parse(r.created_at) : null,
     };
   }
 
@@ -193,6 +195,11 @@ export class LiveSource implements DataSource {
   subscribe(listener: () => void) {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
+  }
+
+  reload() {
+    this.vehiclesByVin.clear();
+    this.listeners.forEach((l) => l());
   }
 
   close() {

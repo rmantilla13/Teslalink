@@ -11,6 +11,8 @@ export interface AccountSummary {
   region: TeslaRegion;
   status: "connected" | "needs_reconnect" | "problem";
   statusDetail: string | null;
+  /** Whether the account granted the command scopes (Grant control access). */
+  controlAccess: boolean;
   vehicles: { vin: string; displayName: string; pollingEnabled: boolean; pollError: string | null }[];
 }
 
@@ -40,6 +42,16 @@ export interface SetupResponse {
 
 export type PartnerRegion = "na" | "eu";
 
+export interface ChargingSiteSummary {
+  name: string; kind: "supercharger" | "destination"; distanceKm: number | null;
+  availableStalls: number | null; totalStalls: number | null; closed: boolean;
+}
+export interface ReleaseNoteSummary { title: string; subtitle: string | null; description: string | null; version: string | null }
+export interface KeysResponse {
+  cars: { vin: string; displayName: string; paired: boolean | null; protocolRequired: boolean | null; firmware: string | null }[];
+  pairingLink: string;
+}
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const { data } = await supabase().auth.getSession();
   const token = data.session?.access_token;
@@ -58,12 +70,19 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   accounts: () => call<AccountsResponse>("/api/tesla/accounts"),
   /** Starts Tesla's sign-in; returns the URL to send the browser to. */
-  connect: (region: TeslaRegion, reconnectAccountId?: string) =>
-    call<{ url: string }>("/api/tesla/connect", { method: "POST", body: JSON.stringify({ region, reconnectAccountId }) }),
+  connect: (region: TeslaRegion, reconnectAccountId?: string, control = false) =>
+    call<{ url: string }>("/api/tesla/connect", { method: "POST", body: JSON.stringify({ region, reconnectAccountId, control }) }),
   disconnect: (accountId: string) => call<{ ok: true }>("/api/tesla/disconnect", { method: "POST", body: JSON.stringify({ accountId }) }),
   setPolling: (vin: string, enabled: boolean) => call<{ ok: true }>("/api/vehicles/polling", { method: "POST", body: JSON.stringify({ vin, enabled }) }),
   saveSettings: (s: { timeZone?: string; units?: "metric" | "imperial" }) =>
     call<{ ok: true }>("/api/settings", { method: "POST", body: JSON.stringify(s) }),
+  /** Reads the car now instead of at its next scheduled reading (never wakes it). */
+  refreshCar: (vin: string) => call<{ refreshed: boolean; reason?: "fresh" | "busy"; state: string | null }>("/api/vehicles/refresh", { method: "POST", body: JSON.stringify({ vin }) }),
+  /** Superchargers near the car, or its software's release notes, from Tesla now (the car must be awake). */
+  chargers: (vin: string) => call<{ sites: ChargingSiteSummary[] }>(`/api/vehicles/extra?vin=${encodeURIComponent(vin)}&kind=chargers`),
+  releaseNotes: (vin: string) => call<{ notes: ReleaseNoteSummary[] }>(`/api/vehicles/extra?vin=${encodeURIComponent(vin)}&kind=notes`),
+  /** Whether each of the account's cars has TeslaLink's virtual key. */
+  keys: (accountId: string) => call<KeysResponse>(`/api/tesla/keys?accountId=${encodeURIComponent(accountId)}`),
   /** Asks Tesla for the account's cars again and adds new ones. */
   refresh: (accountId: string) => call<{ cars: number; added: number }>("/api/tesla/refresh", { method: "POST", body: JSON.stringify({ accountId }) }),
   setup: () => call<SetupResponse>("/api/setup"),

@@ -35,6 +35,8 @@ export interface TokenClaims {
   regionCode: string | null;
   email: string | null;
   name: string | null;
+  /** What the account granted (the access token's scp claim), e.g. vehicle_cmds for control. */
+  scopes?: string[] | null;
 }
 
 function base64UrlDecode(s: string): string | null {
@@ -59,7 +61,8 @@ export function claimsFromJWT(jwt: string): TokenClaims | null {
   if (typeof payload !== "object" || payload == null || Array.isArray(payload)) return null;
   const p = payload as Record<string, unknown>;
   const text = (k: string) => (typeof p[k] === "string" && (p[k] as string).trim() ? (p[k] as string).trim() : null);
-  return { subject: text("sub"), regionCode: text("ou_code"), email: text("email"), name: text("name") };
+  const scp = Array.isArray(p.scp) ? p.scp.filter((x): x is string => typeof x === "string") : typeof p.scp === "string" ? p.scp.split(" ") : null;
+  return { subject: text("sub"), regionCode: text("ou_code"), email: text("email"), name: text("name"), scopes: scp };
 }
 
 /** The access token's claims, with the ID token's filling any gaps (it may carry the email). */
@@ -69,7 +72,7 @@ export function combinedClaims(accessToken: string, idToken: string | null | und
   if (!a && !i) return null;
   return {
     subject: a?.subject ?? i?.subject ?? null, regionCode: a?.regionCode ?? i?.regionCode ?? null,
-    email: a?.email ?? i?.email ?? null, name: a?.name ?? i?.name ?? null,
+    email: a?.email ?? i?.email ?? null, name: a?.name ?? i?.name ?? null, scopes: a?.scopes ?? null,
   };
 }
 

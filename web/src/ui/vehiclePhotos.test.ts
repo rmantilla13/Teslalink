@@ -80,6 +80,8 @@ describe("builderImage", () => {
     expect(param(my, "view")).toBe("FRONT34");
     // The wheel name can say it's the current design when the model year can't.
     expect(options(builderImage(paint("StealthGrey", "model3", "Photon18"), "5YJ3E1EA7KF000001"))).toBe("$MT367,$PN01,$W38C,$IBB8");
+    // The Fleet API's name for the 2024 Model 3's 18-inch wheel, seen on a real car.
+    expect(options(builderImage(paint("UltraRed", "model3", "Glider18"), "5YJ3E1EA7KF000001"))).toBe("$MT367,$PR01,$W38C,$IBB8");
     // Wheels it doesn't know a code for get the standard ones.
     expect(options(builderImage(paint("UltraRed", "modely", "Helix20"), "7SAYGDEE5SF000001"))).toBe("$MTY97,$PR01,$WY18P,$IBB6");
   });

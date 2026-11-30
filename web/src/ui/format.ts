@@ -74,6 +74,18 @@ export const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { h
 export const dateTime = (t: number) => new Date(t).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** "Updated 2 min ago". */
+/** How long until t, rounded for a glance: "now", "in 12 min", "in 2 h". */
+export function inAbout(t: number, now = Date.now()): string {
+  const s = Math.round((t - now) / 1000);
+  if (s <= 30) return "now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `in ${Math.max(1, m)} min`;
+  return `in ${Math.round(m / 60)} h`;
+}
+
+/** A heading in degrees as a compass point. */
+export const compass = (deg: number) => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+
 export function updatedAgo(t: number | null | undefined, now = Date.now()): string {
   if (t == null) return "Not updated yet";
   const s = Math.max(0, Math.round((now - t) / 1000));

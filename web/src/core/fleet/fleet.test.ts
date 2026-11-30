@@ -50,6 +50,21 @@ describe("Fleet decoding", () => {
     expect(s.timestamp).toBe(1_700_000_001_000);
   });
 
+  it("drops an unplugged car's charger noise and Tesla's \"<invalid>\" placeholder", () => {
+    // As a real 2022 Model Y reported it, parked and unplugged.
+    const s = snapshotFromVehicleData({ vin: "7SAYGDEF0NF000001", state: "online",
+      charge_state: { charging_state: "Disconnected", charger_voltage: 2, charger_actual_current: 0, charger_power: 0, fast_charger_type: "<invalid>" },
+    } as unknown as RawVehicleData, Date.now());
+    expect(s.chargerVoltage).toBeNull();
+    expect(s.chargerActualCurrent).toBeNull();
+    expect(s.chargerPowerKw).toBe(0);
+    expect(s.fastChargerType).toBeNull();
+    const charging = snapshotFromVehicleData({ vin: "7SAYGDEF0NF000001", state: "online",
+      charge_state: { charging_state: "Charging", charger_voltage: 400, charger_actual_current: 300, fast_charger_type: "Tesla" },
+    } as unknown as RawVehicleData, Date.now());
+    expect([charging.chargerVoltage, charging.chargerActualCurrent, charging.fastChargerType]).toEqual([400, 300, "Tesla"]);
+  });
+
   it("reads the model from the VIN", () => {
     expect(modelFromVIN("7SAYGDEE0PA000001")).toBe("modely");
     expect(modelFromVIN("5YJSA1E2XLF000001")).toBe("models");
@@ -70,6 +85,12 @@ describe("account linking", () => {
     expect(c?.subject).toBe("user-1");
     expect(claimsRegion(c)).toBe("eu");
     expect(c?.email).toBe("a@b.c");
+  });
+
+  it("reads the scopes the account granted", () => {
+    expect(claimsFromJWT(jwt({ sub: "u", scp: ["openid", "vehicle_device_data", "vehicle_cmds"] }))?.scopes).toContain("vehicle_cmds");
+    expect(claimsFromJWT(jwt({ sub: "u", scp: "openid vehicle_location" }))?.scopes).toEqual(["openid", "vehicle_location"]);
+    expect(claimsFromJWT(jwt({ sub: "u" }))?.scopes).toBeNull();
   });
 
   it("treats every claim as optional", () => {
