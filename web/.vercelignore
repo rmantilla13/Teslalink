@@ -1,0 +1,8 @@
+# Not uploaded by `vercel deploy` from this folder: Vercel builds the site itself, and keys or
+# local environment files never leave the Mac.
+dist
+node_modules
+.env
+.env.*
+!.env.example
+*.pem

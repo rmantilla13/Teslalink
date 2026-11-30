@@ -5,3 +5,15 @@ DerivedData/
 .build/
 .swiftpm/
 Config/Secrets.xcconfig
+# Web
+web/node_modules/
+web/dist/
+web/.vercel/
+web/.env*.local
+
+# Tesla partner key pair from scripts/register-partner.sh (the public key is copied into web/public)
+private-key.pem
+/com.tesla.3p.public-key.pem
+
+# Claude Code worktrees from other sessions
+.claude/worktrees/

@@ -1,8 +1,16 @@
 # TeslaLink
 
-A standalone Tesla data logger for iPhone and iPad. It covers what TeslaMate does (drives,
-charging, battery health, parked drain) without a server, Docker, PostgreSQL or Grafana.
-The logger, database and charts all run inside the app.
+A Tesla data logger in the spirit of TeslaMate: drives, charging, battery health and parked
+drain, without Docker or Grafana.
+
+**Direction (2026-11-29): web first, with a server, then iOS.** A small server (Vercel
+functions + Supabase Postgres) reads the car around the clock and keeps the history; the
+website in [`web/`](web/) shows it, and the iOS app will later read the same data instead of
+logging on its own. See [docs/WEB.md](docs/WEB.md). This replaces the original brief
+("everything on iOS, no server"). The iOS app below still works on its own (on-device logger
+and SQLite) until it's moved onto the server.
+
+The rest of this README describes the iOS app as it is today.
 
 - **Car tab:** your car in its real paint and wheels, or a drawn live view showing open
   doors, trunks, charge port, tire pressures, lock and Sentry. Also battery ring, climate,

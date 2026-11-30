@@ -11,6 +11,11 @@
 # It ends by printing a teslalink://setup link (and a QR code, with `brew install qrencode`)
 # that fills in the app's developer app details on the phone. Already registered? Print just
 # the link with LINK_ONLY=1 (DOMAIN isn't needed then). REDIRECT_URI defaults to the app's own.
+#
+# For the web site (docs/WEB.md): SITE=web puts the public key in
+# web/public/.well-known/appspecific/, so deploying the site serves it, and skips the phone link.
+# Run it from the repository root. private-key.pem is git-ignored: keep it safe, Tesla needs it
+# again only for vehicle commands and Fleet Telemetry, which TeslaLink doesn't use yet.
 set -euo pipefail
 
 : "${CLIENT_ID:?set CLIENT_ID}"
@@ -52,8 +57,14 @@ if [[ ! -f private-key.pem ]]; then
   echo "Generating prime256v1 key pair (keep private-key.pem secret and out of git)..."
   openssl ecparam -name prime256v1 -genkey -noout -out private-key.pem
   openssl ec -in private-key.pem -pubout -out com.tesla.3p.public-key.pem
-  echo "Upload com.tesla.3p.public-key.pem to https://$DOMAIN/.well-known/appspecific/com.tesla.3p.public-key.pem"
-  read -r -p "Press Enter once it is reachable... "
+  if [[ "${SITE:-}" == "web" ]]; then
+    mkdir -p web/public/.well-known/appspecific
+    cp com.tesla.3p.public-key.pem web/public/.well-known/appspecific/com.tesla.3p.public-key.pem
+    echo "Copied the public key into web/public/.well-known/appspecific/. Commit it and deploy the site."
+  else
+    echo "Upload com.tesla.3p.public-key.pem to https://$DOMAIN/.well-known/appspecific/com.tesla.3p.public-key.pem"
+  fi
+  read -r -p "Press Enter once https://$DOMAIN/.well-known/appspecific/com.tesla.3p.public-key.pem is reachable... "
 fi
 
 echo "Requesting partner token..."
@@ -71,4 +82,4 @@ curl -sS --fail -X POST "$API/api/1/partner_accounts" \
   -d "{\"domain\": \"$DOMAIN\"}"
 echo
 echo "Registered."
-print_setup_link
+if [[ "${SITE:-}" != "web" ]]; then print_setup_link; fi

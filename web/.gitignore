@@ -1,0 +1,4 @@
+.vercel
+.env*
+# The template is committed; the real values stay local.
+!.env.example
