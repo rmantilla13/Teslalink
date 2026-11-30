@@ -160,3 +160,5 @@ export class UsageCounter {
 /** Tesla's published rates (developer.tesla.com, checked 2026-11-29). */
 export const PRICE_PER_DATA_REQUEST = 1 / 500;
 export const PRICE_PER_WAKE = 1 / 50;
+/** Signed commands, the handshakes before them included (Tesla: 1,000 commands per $1). */
+export const PRICE_PER_COMMAND = 1 / 1000;

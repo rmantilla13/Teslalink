@@ -96,7 +96,8 @@ type Fetch = typeof fetch;
 
 async function requestToken(form: Record<string, string>, previousRefresh: string | null, now: Millis, fetchFn: Fetch): Promise<{ token: OAuthToken; idToken: string | null }> {
   const body = new URLSearchParams(Object.entries(form).sort(([a], [b]) => a.localeCompare(b)));
-  const res = await fetchFn(TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body });
+  // Bounded, so a stalled token server can't hold a poll or a car command past its function's limit.
+  const res = await fetchFn(TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body, signal: AbortSignal.timeout(15_000) });
   const text = await res.text();
   if (!res.ok) {
     // A rejected refresh token (used, revoked, expired) means signing in again.

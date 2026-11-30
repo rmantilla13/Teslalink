@@ -11,9 +11,11 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "tokens": "node scripts/tokens.mjs"
+    "tokens": "node scripts/tokens.mjs",
+    "proto:gen": "rm -rf api/_lib/vcp/gen && mkdir -p api/_lib/vcp/gen && protoc --plugin=protoc-gen-es=./node_modules/.bin/protoc-gen-es --proto_path=proto/vehicle-command --es_out=api/_lib/vcp/gen --es_opt=target=ts,import_extension=js proto/vehicle-command/*.proto"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
     "@supabase/supabase-js": "^2.119.2",
     "border-beam": "1.4.1",
     "lucide-react": "1.73.0",
@@ -24,6 +26,7 @@
     "react-router": "^8.5.3"
   },
   "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

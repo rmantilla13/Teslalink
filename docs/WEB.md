@@ -117,6 +117,11 @@ check interval. Tesla's Fleet Telemetry (streaming, about $0.007 per car-hour) f
 costs less, but needs a long-running server of its own; the logger takes snapshots from any
 source, so telemetry can feed it later without a rewrite.
 
+**Live driving data, decided 2026-11-30**: Fleet Telemetry comes right after car controls, since it
+needs the same two pieces (messages signed with TeslaLink's key, and that key on the car), plus an
+always-on public server with its own domain and TLS certificate (not Vercel) and car software
+2024.26 or newer. Until then the 15-second readings while driving stay as they are.
+
 ## Running it
 
 ```bash
@@ -241,11 +246,13 @@ Supabase's default Site URL, `http://localhost:3000`.
    screen. Within a few minutes the car's state and battery fill in, the Vercel runtime logs show
    `/api/cron/poll` polling it, and Settings › Logging cost starts counting requests.
 
-## Car controls (next)
+## Car controls
 
-The site reads only, for now. Controls (lock and unlock, climate, charging, Sentry, frunk and
-trunk, flash and honk) are planned; both linked cars, like most cars today, accept only commands
-signed with TeslaLink's private key, through `POST /api/1/vehicles/{vin}/signed_command`.
+The Car screen has a **Controls** panel for the site's owner: lock and unlock, Sentry, flash the
+lights, honk, climate on and off with a cabin temperature, vent and close the windows, start and
+stop charging, the charge limit, the charge port, the frunk and the rear trunk. Remote start isn't
+there and won't be. Most cars today accept only commands signed with the app's private key, sent
+through `POST /api/1/vehicles/{vin}/signed_command`; that's what this does.
 
 What the owner does first (the site helps with each):
 1. In developer.tesla.com › the app › API & Scopes, add **Vehicle Commands** and **Vehicle
@@ -256,15 +263,44 @@ What the owner does first (the site helps with each):
 3. Settings › Tesla accounts › **Grant control access**: signs in to Tesla again, asking for the
    command scopes. "Car controls: access granted" shows when it worked.
 4. Add TeslaLink's key to each car: open `https://tesla.com/_ak/teslalink.vercel.app` on the phone
-   and approve it in the Tesla app. **Check keys** shows which cars have it.
+   and approve it in the Tesla app. **Check keys** shows which cars have it, and the panel's
+   **Check connection** asks the car itself (a handshake; nothing changes on the car).
 
-How it'll be built: the Vehicle Command Protocol (session handshake, signed messages) ported from
-Tesla's `vehicle-command` repository (Apache-2.0, with its notice), with protobuf code generated
-from its `.proto` files and tests against its fixtures before anything reaches a car. Commands are
-for the owner only; unlocking, opening the frunk or trunk and turning Sentry off ask for
-confirmation; a sleeping car is woken (a billed wake) only when the owner says so; every command
-is recorded in an audit table. Remote start stays out. The first commands on the real cars are
-the owner's to send, starting with something harmless like flashing the lights.
+How it works:
+- **Protocol.** Tesla's nine `.proto` files and Apache-2.0 licence are vendored unmodified in
+  `web/proto/vehicle-command/` (pinned commit, see `SOURCE.md`); `npm run proto:gen` (needs
+  `protoc` locally, never run by the build) generates `web/api/_lib/vcp/gen/`. The session
+  handshake, signing (HMAC, or AES-GCM "detached" where the car supports it), response decryption,
+  faults and retries are ported from Tesla's Go `vehicle-command` repository into
+  `web/api/_lib/vcp/`, each file saying what it ports. Server-side only; the site never sees a key.
+- **Sessions.** One per car and domain (the security controller for locks and closures, the
+  infotainment computer for the rest) in `vehicle_command_sessions`, service role only, holding no
+  secret: the shared key is derived again for each command. The anti-replay counter is written
+  before each message goes out, under a per-car command lock (separate from the poller's lease, so
+  a car being logged mid-drive still takes commands; it expires on its own).
+- **Safety.** Owner only (OWNER_EMAILS must be set), own cars only. Unlocking, opening the frunk
+  or trunk, turning Sentry off and venting the windows ask first, and the server refuses them
+  without that confirmation. A sleeping car is never woken by a command: the panel says so and
+  Wake (which asks about its cost) is there. A message is retried (at most three times, each a new
+  message) only when the car turned it away before acting on it (busy, or out of step with its
+  session) or the connection never opened; after a server error, a timeout (Tesla's server or a part
+  of the car not answering in time) or an unreadable reply the result is "may have run" and nothing
+  is resent, since sending a trunk, honk or flash twice can undo it. For those toggling commands
+  even the car's "internal error" ends as "may have run". If the site itself gets no answer, it
+  says the same. A car linked by two people on the site takes no commands (their counters would
+  collide).
+- **Record and cost.** Every command is recorded in `vehicle_commands` (the owner can read their
+  own), refused ones included, with what happened and how many requests it took (a record the
+  server never finished shows as "may have run" after 90 seconds); requests are counted in
+  `api_usage.command_requests` at Tesla's $0.001 each (1,000 commands per $1) and included in
+  Settings' monthly cost. Tesla allows 30 commands a minute per car; the server stops at 24 requests.
+- **Tests.** The crypto is checked against the test vectors in Tesla's repository and protocol
+  document; the HMAC, detached and response vectors not published by Tesla were derived from its Go
+  construction by the research scripts, so they prove agreement with that construction, not with a
+  car. A simulated car (`web/api/_lib/vcp/testing/fakeCar.ts`, built from Tesla's reference
+  verifier rules) exercises handshakes, faults, retries and replies end to end. **Nothing has been
+  sent to a real car yet**: the first real messages are the owner's, starting with Check connection
+  and then Flash lights.
 
 ## Status (2026-11-30)
 
@@ -341,7 +377,8 @@ Not done or not verified:
   document the nearby-chargers, release-notes or fleet-status answers field by field, so their
   parsers take what's there and well-typed (`web/src/core/fleet/extras.ts`). Its docs don't name
   the scope `wake_up` needs either; if it refuses, Grant control access asks for every scope.
-- **Car controls**: not built yet (see Car controls above).
+- **Car controls**: built and tested against Tesla's vectors and a simulated car, not yet against
+  a real car (see Car controls above).
 - Tesla doesn't document what the registration check returns for an unregistered domain; the
   site takes a 404 to mean "not registered".
 - Vercel's function build logs harmless TypeScript notes (it can't find the `node` and

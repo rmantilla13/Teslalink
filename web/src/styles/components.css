@@ -37,6 +37,7 @@
 .tl-btn--sm.tl-btn--secondary { padding: 1px; }
 .tl-btn--sm.tl-btn--secondary > span { padding: 5px 11px; }
 .tl-btn[disabled] { background: var(--steel-deep); color: var(--ink-muted); cursor: not-allowed; filter: none; }
+.tl-btn--secondary[disabled] > span { background: var(--surface-2); color: var(--ink-muted); }
 
 /* Readout & stat tile */
 .tl-readout { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

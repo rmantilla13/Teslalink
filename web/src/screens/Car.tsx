@@ -18,6 +18,8 @@ import { RouteMap } from "../ui/RouteMap";
 import { useSelectedVin } from "../ui/Shell";
 import { useNow } from "../ui/useNow";
 import { SessionCharts } from "./ChargeDetail";
+import { Controls } from "./Controls";
+import { WakeButton } from "./WakeButton";
 import { DriveRow, typicalEfficiency } from "./Drives";
 
 const DAY = 86_400_000;
@@ -25,6 +27,7 @@ const DAY = 86_400_000;
 export function Car() {
   const { vin, loading } = useSelectedVin();
   const f = new Fmt(usePrefs().units);
+  const source = useSource();
   const { data } = useLoad(async (s) => {
     if (!vin) return null;
     const [vehicle, status, drives, charges, fences] = await Promise.all([
@@ -132,6 +135,10 @@ export function Car() {
       </div>
 
       {snap && <RightNow snap={snap} status={status} drive={data.drive} f={f} />}
+      {/* Keyed by car: switching cars starts the panel afresh instead of carrying one car's answers over. */}
+      <Controls key={vehicle.vin} vin={vehicle.vin} name={vehicle.displayName} snap={snap} logging={status.logging !== false}
+        asleep={status.state === "asleep" || status.state === "offline"} f={f}
+        onDone={() => { void api.refreshCar(vehicle.vin).catch(() => undefined).finally(() => source.reload()); }} />
       {snap && <FromTesla vin={vehicle.vin} awake={status.state !== "asleep" && status.state !== "offline"} f={f} />}
 
       {recent.length > 0 || hasWeek ? (
@@ -196,39 +203,6 @@ function RefreshButton({ vin }: { vin: string }) {
       <Button variant="secondary" className="tl-btn--sm" icon="refresh" onClick={() => void refresh()} disabled={busy}
         title="Read the car now. A sleeping car isn't woken: TeslaLink only checks it's still asleep.">
         {busy ? "Reading…" : "Refresh"}
-      </Button>
-    </>
-  );
-}
-
-/** Wakes a sleeping car so it reports again (its next reading follows within a minute). Asks
- *  first: Tesla bills each wake, and an awake car uses a little battery until it sleeps again. */
-function WakeButton({ vin, name }: { vin: string; name: string }) {
-  const source = useSource();
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const wake = async () => {
-    if (!confirm(`Wake ${name}? Tesla bills each wake (about $0.02), and the car uses a little battery while it's awake. It falls asleep again on its own.`)) return;
-    setBusy(true);
-    setNote(null);
-    try {
-      const r = await api.wakeCar(vin);
-      setNote(!r.scheduled ? "Woken. TeslaLink is reading the car right now; it shows here with the next reading"
-        : r.state === "online" ? "Awake: the next reading comes within a minute or two"
-        : "Waking: it takes up to 30 seconds; the next reading comes within a minute or two");
-      source.reload();
-    } catch (e) {
-      setNote((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      {note && <span className="caption" role="status">{note}</span>}
-      <Button variant="secondary" className="tl-btn--sm" icon="power" onClick={() => void wake()} disabled={busy}
-        title="Wake the car so it reports again. Tesla bills each wake (about $0.02).">
-        {busy ? "Waking…" : "Wake"}
       </Button>
     </>
   );

@@ -102,14 +102,14 @@ export function Connection({ email }: { email: string | null }) {
                     </label>
                   ))}
                   <span className="row__sub" style={{ whiteSpace: "normal" }}>
-                    Car controls: {a.controlAccess ? "access granted" : "not granted yet"}
+                    Car controls: {!a.controlAccess ? "not granted yet" : a.chargingAccess ? "access granted" : "granted, except charging (grant again to add it)"}
                   </span>
                   <KeyList result={keys[a.id]} />
                   <span style={{ display: "flex", gap: "var(--space-2)", marginTop: 6, flexWrap: "wrap" }}>
                     {a.status === "needs_reconnect"
                       ? <Button onClick={() => void connect(a.id, a.region, a.controlAccess)} disabled={busy}>Reconnect</Button>
                       : <Button variant="secondary" onClick={() => void checkForCars(a.id)} disabled={busy}>Check for cars</Button>}
-                    {!a.controlAccess && a.status !== "needs_reconnect" && (
+                    {!(a.controlAccess && a.chargingAccess) && a.status !== "needs_reconnect" && (
                       <Button variant="secondary" onClick={() => void connect(a.id, a.region, true)} disabled={busy}
                         title="Signs in to Tesla again, asking for the command scopes. Add them to your app at developer.tesla.com first.">
                         Grant control access
@@ -259,7 +259,7 @@ function Costs({ data }: { data: AccountsResponse }) {
         <div className="tl-readout"><span className="tl-label">Month at this pace</span><span className="tl-readout__value">{money(u.projectedCost)}</span></div>
       </div>
       <span className="caption">
-        Tesla bills its API per request ($0.002 for each reading, $0.02 for a wake) and gives every developer account a $10 monthly credit.
+        Tesla bills its API per request ($0.002 for each reading, $0.02 for a wake, $0.001 for each signed command message) and gives every developer account a $10 monthly credit.
         TeslaLink never wakes your car on its own, reads it often only while it drives or charges, and lets it sleep otherwise.
       </span>
     </Panel>

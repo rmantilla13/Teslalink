@@ -3,13 +3,17 @@
 // Apple platforms only).
 
 import {
-  Car, ChartLine, ChevronLeft, ChevronRight, Clock, Download, Info, Link, Lock, LockOpen, MapPin, Moon,
-  Navigation, Plus, Power, RefreshCw, Route, Settings, Sun, TriangleAlert, Wifi, WifiOff, Zap, type LucideIcon,
+  Car, CarFront, ChartLine, ChevronLeft, ChevronRight, CircleStop, Clock, Download, Fan, Info, KeyRound,
+  Lightbulb, Link, Lock, LockOpen, MapPin, Megaphone, Moon, Navigation, PanelBottomOpen, PanelTopOpen, Play, PlugZap, Plus,
+  Power, RefreshCw, Route, Settings, ShieldCheck, ShieldOff, Sun, Thermometer, TriangleAlert, Wifi, WifiOff, Wind, Zap,
+  type LucideIcon,
 } from "lucide-react";
 
 export type StateGlyph = "driving" | "charging" | "online" | "asleep" | "suspended" | "offline" | "updating" | "alert";
 export type NavGlyph = "car" | "drives" | "charging" | "insights" | "settings";
-export type MiscGlyph = "pin" | "chevron-left" | "chevron-right" | "plus" | "link" | "lock" | "unlock" | "info" | "route" | "clock" | "sun" | "moon" | "power" | "refresh";
+export type MiscGlyph = "pin" | "chevron-left" | "chevron-right" | "plus" | "link" | "lock" | "unlock" | "info" | "route" | "clock" | "sun" | "moon" | "power" | "refresh"
+  | "fan" | "thermometer" | "sentry-on" | "sentry-off" | "lights" | "horn" | "charge-port" | "charge-start" | "charge-stop"
+  | "frunk" | "trunk-open" | "trunk-close" | "vent" | "key";
 export type GlyphName = StateGlyph | NavGlyph | MiscGlyph;
 
 const ICONS: Record<GlyphName, LucideIcon> = {
@@ -42,6 +46,21 @@ const ICONS: Record<GlyphName, LucideIcon> = {
   moon: Moon,
   power: Power,
   refresh: RefreshCw,
+  // Car controls
+  fan: Fan,
+  thermometer: Thermometer,
+  "sentry-on": ShieldCheck,
+  "sentry-off": ShieldOff,
+  lights: Lightbulb,
+  horn: Megaphone,
+  "charge-port": PlugZap,
+  "charge-start": Play,
+  "charge-stop": CircleStop,
+  frunk: CarFront,
+  "trunk-open": PanelBottomOpen,
+  "trunk-close": PanelTopOpen,
+  vent: Wind,
+  key: KeyRound,
 };
 
 export function Glyph({ name, size = 16, nav = false, className }: { name: GlyphName; size?: number; nav?: boolean; className?: string }) {

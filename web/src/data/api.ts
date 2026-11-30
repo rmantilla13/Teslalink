@@ -13,6 +13,8 @@ export interface AccountSummary {
   statusDetail: string | null;
   /** Whether the account granted the command scopes (Grant control access). */
   controlAccess: boolean;
+  /** Charging commands (start, stop, limit, charge port) need their own scope. */
+  chargingAccess: boolean;
   vehicles: { vin: string; displayName: string; pollingEnabled: boolean; pollError: string | null }[];
 }
 
@@ -20,6 +22,7 @@ export interface UsageSummary {
   /** This calendar month so far, all cars. */
   dataRequests: number;
   wakeRequests: number;
+  commandRequests: number;
   /** USD at Tesla's published rates, before the $10 monthly credit. */
   estimatedCost: number;
   /** Projected for the full month at the current pace. */
@@ -55,17 +58,51 @@ export interface KeysResponse {
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const { data } = await supabase().auth.getSession();
   const token = data.session?.access_token;
-  const res = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
-  });
-  // Only the functions answer JSON. Anything else (the site's own page, when `npm run dev` serves
-  // the site without them) means the server didn't answer at all.
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...init,
+      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
+    });
+  } catch {
+    throw new ApiError("TeslaLink's server didn't answer. Check the connection and try again.", NO_ANSWER);
+  }
+  // Only the functions answer JSON. Anything else (a gateway error page, or the site's own page
+  // when `npm run dev` serves the site without them) means the server didn't answer at all.
   const body = (res.headers.get("content-type") ?? "").includes("application/json") ? await res.json().catch(() => null) : null;
-  if (!body) throw new ApiError("TeslaLink's server didn't answer. (npm run dev serves the site only; vercel dev runs the server too.)", res.status);
+  if (!body) {
+    throw new ApiError(import.meta.env.DEV ? "TeslaLink's server didn't answer. (npm run dev serves the site only; vercel dev runs the server too.)"
+      : "TeslaLink's server didn't answer. Try again.", NO_ANSWER);
+  }
   if (!res.ok) throw new ApiError((body as { error?: string }).error ?? `The server answered ${res.status}. Try again.`, res.status);
   return body as T;
 }
+
+/** What a signed command came to. "maybe": it may have run (Tesla's server didn't say); check the
+ *  car before sending it again. */
+export type CommandOutcome = "pending" | "ok" | "failed" | "maybe" | "not_paired" | "asleep" | "refused" | "error";
+export type ControlGroup = "security" | "climate" | "charging" | "closures";
+export interface ControlCommand {
+  name: string;
+  label: string;
+  group: ControlGroup;
+  /** Asked before sending (unlock, opening the frunk or trunk, Sentry off, venting the windows). */
+  confirm: string | null;
+  /** Whether the account granted what this command needs; `why` says what's missing. */
+  available: boolean;
+  why: string | null;
+}
+export interface ControlHistoryItem { id: number; command: string; label: string; outcome: CommandOutcome; detail: string | null; requestedAt: number }
+export interface ControlsResponse {
+  /** Everything's in place to send commands; otherwise `problem` says what's missing. */
+  ready: boolean;
+  problem: string | null;
+  /** Where the owner adds TeslaLink's key to a car (opened on the phone with the Tesla app). */
+  pairingUrl: string;
+  commands: ControlCommand[];
+  history: ControlHistoryItem[];
+}
+export interface CommandAnswer { outcome: CommandOutcome; detail: string; method?: "hmac" | "detached" }
 
 export const api = {
   accounts: () => call<AccountsResponse>("/api/tesla/accounts"),
@@ -80,6 +117,13 @@ export const api = {
   refreshCar: (vin: string) => call<{ refreshed: boolean; reason?: "fresh" | "busy"; state: string | null }>("/api/vehicles/refresh", { method: "POST", body: JSON.stringify({ vin }) }),
   /** Wakes the car (Tesla bills it, $0.02) and brings its next reading forward. Owner only. */
   wakeCar: (vin: string) => call<{ woken: boolean; state: string | null; scheduled: boolean }>("/api/vehicles/wake", { method: "POST", body: JSON.stringify({ vin }) }),
+  /** The car controls the owner can use on this car, and the latest commands sent. */
+  controls: (vin: string) => call<ControlsResponse>(`/api/vehicles/command?vin=${encodeURIComponent(vin)}`),
+  /** Sends one signed command (owner only). `confirmed` must be true for the ones that ask first. */
+  command: (vin: string, command: string, opts: { celsius?: number; percent?: number; confirmed?: boolean } = {}) =>
+    call<CommandAnswer>("/api/vehicles/command", { method: "POST", body: JSON.stringify({ vin, command, ...opts }) }),
+  /** Checks that the car knows TeslaLink's key (a handshake, nothing changes on the car). */
+  checkConnection: (vin: string) => call<CommandAnswer>("/api/vehicles/command", { method: "POST", body: JSON.stringify({ vin, command: "check_connection" }) }),
   /** Superchargers near the car, or its software's release notes, from Tesla now (the car must be awake). */
   chargers: (vin: string) => call<{ sites: ChargingSiteSummary[] }>(`/api/vehicles/extra?vin=${encodeURIComponent(vin)}&kind=chargers`),
   releaseNotes: (vin: string) => call<{ notes: ReleaseNoteSummary[] }>(`/api/vehicles/extra?vin=${encodeURIComponent(vin)}&kind=notes`),
@@ -93,7 +137,11 @@ export const api = {
     call<{ region: PartnerRegion; domain: string; registered: boolean }>("/api/tesla/partner", { method: "POST", body: JSON.stringify({ region, register }) }),
 };
 
-/** An answer the server refused, with its status (403 means "not the owner"). */
+/** ApiError.status when no answer came back (the connection dropped, or something other than
+ *  TeslaLink's functions answered): a request that was sent may still have been carried out. */
+export const NO_ANSWER = 0;
+
+/** An answer the server refused, with its status (403 means "not the owner"; NO_ANSWER: none came). */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
