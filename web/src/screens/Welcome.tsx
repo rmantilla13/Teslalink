@@ -1,40 +1,99 @@
-// The first screen: what TeslaLink does, and signing in.
+// The first screen, signed out: what TeslaLink does, and signing in. A graphite showroom after
+// hours: one strip of light on the floor line (the logo's light bar at room scale), the sign-in
+// card lit from above, "logged." in liquid metal. No car.
 
+import { useEffect, useRef, useState } from "react";
 import { liveAvailable } from "../data/liveSource";
-import { Notice, Panel } from "../ui/components";
-import { CarRender } from "../ui/CarRender";
-import { LogoMark } from "../ui/Glyph";
+import { Notice } from "../ui/components";
+import { Glyph, LogoMark } from "../ui/Glyph";
+import { MetalWord } from "../ui/MetalWord";
+import { useMediaQuery, useResolvedTheme } from "../ui/media";
 import { SignInForm } from "./SignIn";
+import "../styles/welcome.css";
+
+// The metal word's size. The canvas can't read CSS, so the static word uses these same literals.
+const PHONE = "(max-width: 600px)";
+const FONT_WIDE = '600 76px/80px "Chakra Petch", Barlow, system-ui, sans-serif';
+const FONT_PHONE = '600 56px/60px "Chakra Petch", Barlow, system-ui, sans-serif';
 
 export function Welcome({ linkError }: { linkError: string | null }) {
+  const theme = useResolvedTheme();
+  const osDark = useMediaQuery("(prefers-color-scheme: dark)");
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const forced = useMediaQuery("(forced-colors: active)");
+  const phone = useMediaQuery(PHONE);
+  const leadRef = useRef<HTMLSpanElement>(null);
+
+  // The strip's sweep: once on arrival, again when a link is sent. Never a loop; a trigger mid-pass is ignored.
+  const [sweep, setSweep] = useState({ n: 0, running: true });
+  const replay = () => setSweep((s) => (s.running ? s : { n: s.n + 1, running: true }));
+
+  // The field's glow starts once the card's light bar has settled (its flare ends at 1350 ms), and it
+  // stops on its own: border-beam fades it in over 0.6 s and out over 0.5 s, so it shows for 5 s in
+  // all (WCAG 2.2.2). It never re-arms.
+  const [entered, setEntered] = useState(false);
+  const [inviteDone, setInviteDone] = useState(false);
+  useEffect(() => {
+    const start = setTimeout(() => setEntered(true), 1400);
+    const stop = setTimeout(() => setInviteDone(true), 5900);
+    return () => { clearTimeout(start); clearTimeout(stop); };
+  }, []);
+
+  // MetalText has no theme or paused prop, and its tuning follows the OS, so it runs only when the
+  // app AND the OS are dark, motion is allowed and colours aren't forced. MetalWord checks WebGL2
+  // itself, after first paint, and rests the metal after one short run.
+  const metal = theme === "dark" && osDark && !reduced && !forced;
+
   return (
-    <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", padding: "var(--space-8) var(--space-4)" }}>
-      <div style={{ width: "min(960px, 100%)", display: "flex", flexDirection: "column", gap: "var(--space-8)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <LogoMark width={54} />
-          <span className="num" style={{ fontSize: 26, fontWeight: 600 }}>TeslaLink</span>
+    <div className="welcome">
+      <header className="wl-head">
+        <span className="wl-mark"><LogoMark width={44} /></span>
+        <span className="wl-wordmark">TeslaLink</span>
+      </header>
+
+      <main className="wl-stage">
+        <div className="wl-copy">
+          <span className="tl-label">Drive and charge log</span>
+          <h1 className="wl-h1">
+            <span className="visually-hidden">Every drive and charge, logged.</span>
+            <span ref={leadRef} className="wl-h1__lead" aria-hidden="true">Every drive and charge,</span>
+            <MetalWord text="logged." font={phone ? FONT_PHONE : FONT_WIDE} enabled={metal} reflectOn={leadRef} />
+          </h1>
+          <p className="wl-lede">TeslaLink's server reads your car around the clock and keeps the history for you.</p>
         </div>
-        <div className="grid-2 grid-2--stretch">
-          <Panel hero>
-            <div style={{ display: "grid", placeItems: "center", padding: "var(--space-6) 0 var(--space-2)" }}><CarRender name="Your car" charging width={360} /></div>
-            <h1 className="t-display">Every drive and charge, logged for you</h1>
-            <p className="muted">
-              TeslaLink's server reads your Tesla around the clock and keeps the history: routes and efficiency,
-              charging curves and cost, battery health and what your car loses while it's parked.
-            </p>
-          </Panel>
-          <Panel title="Sign in">
-            {liveAvailable ? <SignInForm initialError={linkError} /> : (
-              <Notice tone="amber">
-                This copy of TeslaLink isn't connected to its Supabase project. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then build it again.
-              </Notice>
-            )}
-            <span className="caption" style={{ marginTop: "auto", paddingTop: "var(--space-4)" }}>
-              Read-only: TeslaLink never unlocks, starts or wakes your car.
-            </span>
-          </Panel>
+
+        <div className="wl-card-wrap">
+          <section className="wl-card" aria-labelledby="wl-card-title">
+            <div className="wl-card__plate tl-cut" aria-hidden="true">
+              <div className="wl-card__face tl-cut"><div className="wl-card__bar" /></div>
+            </div>
+            <div className="wl-card__body">
+              <header className="wl-card__head"><h2 id="wl-card-title" className="tl-label">Sign in</h2></header>
+              <p className="wl-card__intro">Get a sign-in link by email. No password to remember.</p>
+              {liveAvailable ? <SignInForm initialError={linkError} invite={entered && !inviteDone} onSent={replay} /> : (
+                <Notice tone="amber">
+                  This copy of TeslaLink isn't connected to its Supabase project. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then build it again.
+                </Notice>
+              )}
+              <p className="wl-card__foot"><Glyph name="lock" size={14} /><span>Read-only: TeslaLink never unlocks, starts or wakes your car.</span></p>
+            </div>
+          </section>
         </div>
+      </main>
+
+      <div className="wl-strip" aria-hidden="true">
+        <i className="wl-strip__line" />
+        <i key={sweep.n} className="wl-strip__sweep" style={sweep.n > 0 ? { animationDelay: "0ms" } : undefined}
+          onAnimationEnd={() => setSweep((s) => ({ ...s, running: false }))} />
       </div>
+
+      <footer className="wl-floor">
+        <ul className="wl-placard" aria-label="What TeslaLink logs">
+          <li><span className="tl-label">Drives</span><span className="wl-placard__value">Routes and efficiency</span></li>
+          <li><span className="tl-label">Charging</span><span className="wl-placard__value">Curves and cost</span></li>
+          <li><span className="tl-label">Battery</span><span className="wl-placard__value">Health and drain while parked</span></li>
+        </ul>
+      </footer>
     </div>
   );
 }

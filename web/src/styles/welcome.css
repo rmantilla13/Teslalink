@@ -1,0 +1,251 @@
+/* Sign-in screen (Welcome.tsx, SignIn.tsx): a graphite showroom after hours. Screen-scoped shades
+   are --wl-* vars here; tokens.css is generated from design/tokens.json and stays untouched.
+   If these graduate to the system: add to design/tokens.json, run `npm run tokens`, mirror in Theme.swift. */
+
+/* ---- Shades: Night (home theme, default) ---- */
+.welcome {
+  --wl-void: #020303; --wl-wall-hi: #060708; --wl-wall: #0a0c0e; --wl-wall-lit: #0f1214;
+  --wl-vignette: rgba(0, 0, 0, 0.5);
+  --wl-floor-0: #121518; --wl-floor-1: #0b0d0f; --wl-floor-2: #060708; --wl-floor-3: #020303;
+  --wl-floor-shade: rgba(0, 0, 0, 0.45);
+  --wl-reflect: rgba(233, 248, 255, 0.05);
+  --wl-seam: rgba(174, 182, 189, 0.06);
+  --wl-grain: 0.04;
+  --wl-cone-top: rgba(233, 248, 255, 0.06); --wl-cone-bottom: rgba(233, 248, 255, 0.025);
+  --wl-pool: rgba(233, 248, 255, 0.04);
+  --wl-rim-hi: #4a535b; --wl-rim-mid: #262c31; --wl-rim-lo: #15181b;
+  --wl-face: #121518;
+  --wl-rule: #262c31;
+  --wl-field-inset: inset 0 1px 0 rgba(0, 0, 0, 0.4);
+  --wl-field-ring: rgba(174, 182, 189, 0.12);
+  --wl-on-steel: #eef1f3;
+  --wl-strip-rest: 0.45;
+  --wl-sweep-core: #ffffff; --wl-sweep-haze: rgba(233, 248, 255, 0.22); --wl-sweep-reflect: rgba(233, 248, 255, 0.06);
+  --wl-steel-text: linear-gradient(180deg, #f4f7f9 0%, #cfd5da 45%, #9aa3ab 52%, #c4cbd1 78%, #e6eaed 100%);
+}
+
+/* ---- Shades: Daylight. Same selectors as tokens.css; the two blocks hold identical declarations. ---- */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .welcome {
+    --wl-void: #f6f7f8; --wl-wall-hi: #eff1f3; --wl-wall: #e6e9ec; --wl-wall-lit: #dfe3e6;
+    --wl-vignette: rgba(13, 17, 20, 0.04);
+    --wl-floor-0: #d5dadf; --wl-floor-1: #dde1e5; --wl-floor-2: #e4e7ea; --wl-floor-3: #eceef0;
+    --wl-floor-shade: rgba(13, 17, 20, 0.04);
+    --wl-reflect: rgba(76, 201, 255, 0.10);
+    --wl-seam: rgba(13, 17, 20, 0.06);
+    --wl-grain: 0.03;
+    --wl-cone-top: rgba(255, 255, 255, 0.55); --wl-cone-bottom: rgba(255, 255, 255, 0.15);
+    --wl-pool: rgba(255, 255, 255, 0.5);
+    --wl-rim-hi: #ffffff; --wl-rim-mid: #c9cfd4; --wl-rim-lo: #aeb5bb;
+    --wl-face: #f4f6f7;
+    --wl-rule: #c9cfd4;
+    --wl-field-inset: inset 0 1px 2px rgba(30, 40, 50, 0.08);
+    --wl-field-ring: rgba(91, 100, 108, 0.14);
+    --wl-on-steel: #ffffff;
+    --wl-strip-rest: 0.7;
+    --wl-sweep-core: #4cc9ff; --wl-sweep-haze: rgba(76, 201, 255, 0.28); --wl-sweep-reflect: rgba(76, 201, 255, 0.10);
+    --wl-steel-text: linear-gradient(180deg, #2a3036 0%, #0d1114 45%, #4c555d 52%, #1d2227 100%);
+  }
+}
+:root[data-theme="light"] .welcome {
+  --wl-void: #f6f7f8; --wl-wall-hi: #eff1f3; --wl-wall: #e6e9ec; --wl-wall-lit: #dfe3e6;
+  --wl-vignette: rgba(13, 17, 20, 0.04);
+  --wl-floor-0: #d5dadf; --wl-floor-1: #dde1e5; --wl-floor-2: #e4e7ea; --wl-floor-3: #eceef0;
+  --wl-floor-shade: rgba(13, 17, 20, 0.04);
+  --wl-reflect: rgba(76, 201, 255, 0.10);
+  --wl-seam: rgba(13, 17, 20, 0.06);
+  --wl-grain: 0.03;
+  --wl-cone-top: rgba(255, 255, 255, 0.55); --wl-cone-bottom: rgba(255, 255, 255, 0.15);
+  --wl-pool: rgba(255, 255, 255, 0.5);
+  --wl-rim-hi: #ffffff; --wl-rim-mid: #c9cfd4; --wl-rim-lo: #aeb5bb;
+  --wl-face: #f4f6f7;
+  --wl-rule: #c9cfd4;
+  --wl-field-inset: inset 0 1px 2px rgba(30, 40, 50, 0.08);
+  --wl-field-ring: rgba(91, 100, 108, 0.14);
+  --wl-on-steel: #ffffff;
+  --wl-strip-rest: 0.7;
+  --wl-sweep-core: #4cc9ff; --wl-sweep-haze: rgba(76, 201, 255, 0.28); --wl-sweep-reflect: rgba(76, 201, 255, 0.10);
+  --wl-steel-text: linear-gradient(180deg, #2a3036 0%, #0d1114 45%, #4c555d 52%, #1d2227 100%);
+}
+
+/* ---- Room ---- */
+.welcome {
+  position: relative; isolation: isolate; min-height: 100dvh;
+  display: grid; grid-template-rows: auto 1fr auto auto;
+  overflow: hidden; overflow: clip; /* clip where supported (Safari 16+); clips cone, seams, sweep, bloom at the page edge */
+  color: var(--ink);
+  background:
+    radial-gradient(130% 90% at 50% 70%, transparent 55%, var(--wl-vignette) 100%),
+    linear-gradient(180deg, var(--wl-void) 0%, var(--wl-wall-hi) 26%, var(--wl-wall) 60%, var(--wl-wall-lit) 100%);
+}
+.welcome::after { /* grain: static, dithers the dark gradients so they don't band */
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: var(--wl-grain);
+  background-size: 160px 160px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ---- Header: mark + name side by side (brand book) ---- */
+.wl-head { position: relative; z-index: 2; width: min(1040px, 100% - 48px); margin-inline: auto; padding-top: 28px;
+  display: flex; align-items: center; gap: 12px; }
+.wl-mark { position: relative; display: block; flex: none; line-height: 0; }
+.wl-mark svg { display: block; }
+/* Static glow on the logo's light bar: the rect sits at x 4–92, y 50–53 of the 96×64 viewBox. */
+.wl-mark::after { content: ""; position: absolute; left: 4.1667%; right: 4.1667%; top: 78.125%; height: 4.6875%;
+  box-shadow: var(--glow-lightbar); pointer-events: none; }
+.wl-wordmark { font: 600 22px/24px var(--font-display); color: var(--ink); }
+
+/* ---- Stage: copy left, card right, both standing on the strip ---- */
+.wl-stage { position: relative; z-index: 2; width: min(1040px, 100% - 48px); margin-inline: auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) 400px; column-gap: 72px; align-items: end; align-content: end;
+  padding: 56px 0 28px; }
+/* Opacity only: never transform an ancestor of the metal canvas. */
+.wl-copy { display: flex; flex-direction: column; gap: 16px; max-width: 520px; min-width: 0; padding-bottom: 8px;
+  animation: wl-fade 500ms ease-out 150ms both; }
+.wl-h1 { display: flex; flex-direction: column; align-items: flex-start; }
+.wl-h1__lead { font: 600 clamp(24px, 1.2vw + 18px, 34px)/1.18 var(--font-display); letter-spacing: -0.01em; color: var(--ink); }
+.wl-lede { font: 400 17px/26px var(--font-sans); color: var(--ink-muted); max-width: 38ch; }
+
+/* ---- "logged.": metal over static steel, same cell ---- */
+.wl-metal { display: grid; justify-items: start; margin-top: 2px; }
+.wl-metal > * { grid-area: 1 / 1; }
+.wl-metal__static { letter-spacing: 0; color: transparent; background: var(--wl-steel-text);
+  -webkit-background-clip: text; background-clip: text; transition: opacity 300ms ease-out; }
+.wl-metal[data-live] .wl-metal__static { opacity: 0; }
+.wl-metal__host { opacity: 0; transition: opacity 300ms ease-out; }
+.wl-metal[data-live] .wl-metal__host { opacity: 1; }
+
+/* ---- Card: ceiling cone above, light pool on the floor below ---- */
+.wl-card-wrap { position: relative; min-width: 0; }
+.wl-card-wrap::before { content: ""; position: absolute; bottom: 100%; left: -32px; right: -32px; height: 440px; z-index: -1;
+  pointer-events: none; background: linear-gradient(180deg, var(--wl-cone-top), var(--wl-cone-bottom));
+  /* A soft-edged wedge from a lamp just above the screen (a hard clip-path read as a grey trapezoid),
+     faded in from the top. The two masks intersect. */
+  -webkit-mask-image: conic-gradient(from 158deg at 50% -18%, transparent 0deg, #000 13deg, #000 31deg, transparent 44deg), linear-gradient(180deg, transparent, #000 35%);
+  -webkit-mask-composite: source-in;
+  mask-image: conic-gradient(from 158deg at 50% -18%, transparent 0deg, #000 13deg, #000 31deg, transparent 44deg), linear-gradient(180deg, transparent, #000 35%);
+  mask-composite: intersect;
+  animation: wl-fade 1200ms ease-out 300ms both; }
+.wl-card-wrap::after { content: ""; position: absolute; top: calc(100% + 30px); left: -12%; right: -12%; height: 96px; z-index: -1;
+  pointer-events: none; background: radial-gradient(50% 60% at 50% 0%, var(--wl-pool), transparent 100%);
+  animation: wl-fade 1200ms ease-out 300ms both; }
+/* The rise is on the card, not the wrap, so the cone and pool fade in on their own. */
+.wl-card { position: relative; animation: wl-rise 400ms cubic-bezier(.2, .7, .2, 1) 250ms both; }
+/* Two layers: the chamfered edge and face are drawn by an absolutely positioned plate. The content sits in an
+   unclipped body above it, so the field's outward bloom is never cut by a clip-path. */
+.wl-card__plate { --cut: var(--chamfer-lg); position: absolute; inset: 0; z-index: 0; padding: 1px;
+  background: linear-gradient(180deg, var(--wl-rim-hi) 0%, var(--wl-rim-mid) 35%, var(--wl-rim-lo) 100%); }
+.wl-card__face { --cut: calc(var(--chamfer-lg) - 0.5px); position: relative; height: 100%; background-color: var(--wl-face);
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--lightbar) 7%, transparent), transparent 45%),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--steel) 5%, transparent) 0 1px, transparent 1px 3px); }
+.wl-card__bar { position: absolute; top: 0; left: calc(var(--chamfer-lg) + 8px); right: 32px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--lightbar) 18%, var(--lightbar) 82%, transparent);
+  box-shadow: var(--glow-lightbar); transform-origin: 50% 50%; animation: wl-bar 700ms cubic-bezier(.2, .8, .2, 1) 650ms both; }
+/* overflow-wrap: a long email address on the sent screen wraps inside the card instead of running off it. */
+.wl-card__body { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 16px; padding: 24px; overflow-wrap: anywhere; }
+.wl-card__head { display: flex; align-items: center; min-height: 20px; }
+.wl-card__intro { font: 500 15px/22px var(--font-sans); color: var(--ink-muted); }
+.wl-card__foot { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--wl-rule);
+  font: 500 13px/18px var(--font-sans); color: var(--ink-muted); }
+.wl-card__foot svg { flex: none; margin-top: 2px; }
+
+/* ---- Form (SignIn.tsx renders only inside .welcome) ---- */
+/* Square corners (radius-none). The radius is 0.5px, not 0, only because border-beam ignores a radius of 0 and
+   falls back to 16px corners for its bloom. */
+.welcome .wl-field { display: block; border: 1px solid var(--edge-strong); border-radius: 0.5px; background: var(--surface-2);
+  box-shadow: var(--wl-field-inset); transition: border-color 150ms, box-shadow 150ms; }
+.welcome .wl-field:focus-within { border-color: var(--ion); box-shadow: var(--glow-ion); }
+.welcome .wl-field > input { display: block; width: 100%; height: 46px; padding: 0 14px; border: 0; border-radius: 0; background: transparent;
+  outline: none; font: 400 16px/24px var(--font-sans); color: var(--ink); }
+.welcome .wl-field > input::placeholder { color: var(--ink-muted); opacity: 1; }
+.welcome .wl-field > input:-webkit-autofill { -webkit-box-shadow: 0 0 0 40px var(--surface-2) inset; -webkit-text-fill-color: var(--ink); caret-color: var(--ink); }
+.welcome .wl-cta { width: 100%; min-height: 48px; font-size: 16px; line-height: 20px; }
+/* .tl-btn's outer glow ring is cut off by its clip-path, so the focus ring goes inside: an on-ion ring 2px in
+   from the edge, with ion on both sides of it, so it reads as a ring rather than the button shrinking. */
+.welcome .wl-cta:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ion), inset 0 0 0 4px var(--on-ion); }
+.welcome .tl-btn[disabled] { color: var(--wl-on-steel); }
+.welcome .tl-btn--secondary:focus-visible { box-shadow: none; }
+.welcome .tl-btn--secondary:focus-visible > span { box-shadow: inset 0 0 0 2px var(--ion); }
+
+/* ---- Strip: the floor line of light ---- */
+.wl-strip { position: relative; z-index: 2; height: 2px; }
+.wl-strip__line { position: absolute; inset: 0; opacity: var(--wl-strip-rest); box-shadow: var(--glow-lightbar);
+  background: linear-gradient(90deg, transparent, var(--lightbar) 10%, var(--lightbar) 90%, transparent);
+  transform-origin: 50% 50%; animation: wl-strip-on 900ms cubic-bezier(.2, .8, .2, 1) 100ms both; }
+/* Sweep: one composited element (transform and opacity only, no filter or shadow). */
+.wl-strip__sweep { position: absolute; top: -19px; left: 0; width: 30%; height: 40px; pointer-events: none; opacity: 0;
+  background: radial-gradient(50% 50% at 50% 50%, var(--wl-sweep-haze), transparent);
+  animation: wl-sweep 3200ms cubic-bezier(.45, .05, .3, 1) 1000ms both; }
+.wl-strip__sweep::before { content: ""; position: absolute; left: 0; right: 0; top: 19px; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--wl-sweep-core) 45%, var(--wl-sweep-core) 55%, transparent); }
+.wl-strip__sweep::after { content: ""; position: absolute; left: 15%; right: 15%; top: 21px; height: 120px;
+  background: radial-gradient(50% 100% at 50% 0%, var(--wl-sweep-reflect), transparent); }
+
+/* ---- Floor ---- */
+.wl-floor { position: relative; min-height: max(168px, 20vh); padding: 32px 0 40px;
+  background:
+    linear-gradient(180deg, var(--wl-reflect) 0, transparent 24px), /* the strip's still reflection; ends before any text */
+    radial-gradient(120% 90% at 50% 0%, transparent 50%, var(--wl-floor-shade) 100%),
+    linear-gradient(180deg, var(--wl-floor-0) 0%, var(--wl-floor-1) 22%, var(--wl-floor-2) 65%, var(--wl-floor-3) 100%); }
+.wl-floor::before { /* perspective seams; static, one composited layer; tune the angle by eye */
+  content: ""; position: absolute; top: 0; left: -60%; right: -60%; height: 140%; z-index: 0; pointer-events: none;
+  background: repeating-linear-gradient(90deg, var(--wl-seam) 0 1px, transparent 1px 72px);
+  transform: perspective(480px) rotateX(52deg); transform-origin: 50% 0;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 40%, #000 70%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 40%, #000 70%, transparent 100%); }
+.wl-placard { position: relative; z-index: 3; width: min(1040px, 100% - 48px); margin: 0 auto; padding: 0; list-style: none;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; animation: wl-fade 500ms ease-out 500ms both; }
+.wl-placard li { min-width: 0; border-top: 1px solid var(--wl-rule); padding-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.wl-placard__value { font: 600 15px/20px var(--font-sans); color: var(--ink); }
+
+/* ---- Keyframes. Most define only a start state, so each element's resting style is its end state. ---- */
+@keyframes wl-fade { from { opacity: 0; } }
+@keyframes wl-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes wl-bar {
+  0% { opacity: .3; transform: scaleX(0); }
+  60% { opacity: 1; box-shadow: 0 0 22px color-mix(in srgb, var(--lightbar) 85%, transparent), 0 0 2px var(--lightbar); }
+  100% { opacity: 1; transform: scaleX(1); box-shadow: var(--glow-lightbar); }
+}
+@keyframes wl-strip-on { 0% { opacity: 0; transform: scaleX(.15); } 35% { opacity: .9; } 100% { opacity: var(--wl-strip-rest); transform: scaleX(1); } }
+@keyframes wl-sweep { 0% { transform: translateX(-100%); opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } 100% { transform: translateX(334%); opacity: 0; } }
+
+/* ---- Tablet ---- */
+@media (max-width: 1024px) { .wl-stage { grid-template-columns: minmax(0, 1fr) 360px; column-gap: 40px; } }
+
+/* ---- Phone (checked at 390 and 320 wide): one column, copy then card, 16px gutters ---- */
+@media (max-width: 760px) {
+  .wl-head { width: calc(100% - 32px); padding-top: 20px; gap: 10px; }
+  .wl-mark svg { width: 36px; height: auto; }
+  .wl-wordmark { font-size: 20px; line-height: 24px; }
+  .wl-stage { width: calc(100% - 32px); grid-template-columns: minmax(0, 1fr); row-gap: 28px; padding: 32px 0 24px; }
+  .wl-lede { font-size: 16px; line-height: 24px; }
+  .wl-card-wrap::before { height: 160px; left: -16px; right: -16px; }
+  .wl-card-wrap::after { left: -4%; right: -4%; }
+  .wl-card__body { padding: 20px; }
+  .wl-floor { min-height: 0; padding: 24px 0 calc(32px + env(safe-area-inset-bottom)); }
+  .wl-placard { width: calc(100% - 32px); grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .wl-placard li { flex-direction: row; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 0; }
+  .wl-placard__value { text-align: right; }
+}
+
+/* ---- Reduced motion: the final lit state, at once, nothing moving ---- */
+@media (prefers-reduced-motion: reduce) {
+  .welcome *, .welcome *::before, .welcome *::after { animation: none !important; transition: none !important; }
+  .wl-strip__sweep { display: none; }
+  /* The beam is off, so a static ring on the empty, unfocused field invites the first action instead. */
+  .welcome .wl-field:has(> input:placeholder-shown):not(:focus-within) {
+    box-shadow: var(--wl-field-inset), 0 0 0 4px var(--wl-field-ring), 0 0 24px var(--wl-field-ring); }
+}
+
+/* ---- Forced colours ---- */
+@media (forced-colors: active) {
+  .welcome::after, .wl-card-wrap::before, .wl-card-wrap::after, .wl-floor::before, .wl-strip, .wl-mark::after, .wl-card__plate { display: none; }
+  .wl-card { border: 1px solid CanvasText; }
+  .wl-metal__static { background: none; color: CanvasText; }
+  .welcome .wl-field { border-color: CanvasText; }
+  /* box-shadow is dropped in forced colours, so focus needs a real outline. These rules have the same
+     specificity as the focus rules above and win only because they come later: keep this block last. */
+  .welcome .wl-field:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
+  .welcome .tl-btn { border: 1px solid ButtonText; }
+  /* Negative offset: .tl-cut's clip-path cuts off anything drawn outside the button's box. */
+  .welcome .tl-btn:focus-visible { outline: 2px solid Highlight; outline-offset: -4px; }
+}

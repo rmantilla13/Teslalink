@@ -283,6 +283,14 @@ Done:
   it's awake), and no empty week tiles for a car that's just been linked. On request, from Tesla:
   nearby Superchargers with their free stalls, and the software's release notes. Checked in a
   browser with the two cars' real latest readings at desktop and phone widths.
+- **Sign-in screen ("After Hours", 2026-11-30)**: no car image; a graphite showroom in layered
+  blacks and grays, one strip of light along the floor line (the logo's light bar), the sign-in
+  card under a soft ceiling light. From the libraries.dev components: a mono `border-beam`
+  `pulse-outside` glow on the empty email field for about five seconds after the entrance, and
+  `metal-fx` liquid metal on "logged." in Night (metal-fx loads on demand, only with WebGL2, the
+  app and the OS both dark, and motion allowed; it rests after one short run). Every animation
+  plays once; Reduce Motion shows the final state at once, and forced colours drop the decoration.
+  `metal-fx` is pinned to 2.0.11 because the word swap relies on how that version reveals itself.
 - **Getting ready for controls**: Settings shows whether each account granted control access,
   Grant control access asks for the command scopes, and Check keys asks Tesla which cars have
   TeslaLink's key.
