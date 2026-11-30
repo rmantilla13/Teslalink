@@ -24,6 +24,7 @@ export interface VehicleRow {
   polling_enabled: boolean;
   next_poll_at: string | null;
   created_at: string;
+  latest_place: { lat: number; lon: number; address: string; at: number } | null;
   account_id: string | null;
 }
 
@@ -54,8 +55,11 @@ export const driveFromRow = (r: DriveRow, vin: string): Drive => ({
   routePreview: r.route_preview,
 });
 
-export const driveToRow = (d: Drive, userId: string, vehicleId: number): Omit<DriveRow, "id"> & { id?: number } => ({
-  ...(d.id != null ? { id: d.id } : {}),
+// The *ToRow converters never carry the id: the tables' ids are GENERATED ALWAYS identity
+// columns, which Postgres refuses to write even with the same value (an update sends the id only
+// in its filter). Writing it made every running-total update and every finish of a drive or
+// charge fail on the server.
+export const driveToRow = (d: Drive, userId: string, vehicleId: number): Omit<DriveRow, "id"> => ({
   user_id: userId, vehicle_id: vehicleId, start_date: iso(d.startDate)!, end_date: iso(d.endDate),
   start_latitude: d.startLatitude ?? null, start_longitude: d.startLongitude ?? null, end_latitude: d.endLatitude ?? null, end_longitude: d.endLongitude ?? null,
   start_address: d.startAddress ?? null, end_address: d.endAddress ?? null, start_geofence_id: d.startGeofenceID ?? null, end_geofence_id: d.endGeofenceID ?? null,
@@ -103,8 +107,7 @@ export const chargeFromRow = (r: ChargeRow, vin: string): ChargeSession => ({
   durationMin: r.duration_min, outsideTempAvgC: r.outside_temp_avg_c, fastChargerType: r.fast_charger_type, cost: r.cost, sampleCount: r.sample_count,
 });
 
-export const chargeToRow = (c: ChargeSession, userId: string, vehicleId: number): Omit<ChargeRow, "id"> & { id?: number } => ({
-  ...(c.id != null ? { id: c.id } : {}),
+export const chargeToRow = (c: ChargeSession, userId: string, vehicleId: number): Omit<ChargeRow, "id"> => ({
   user_id: userId, vehicle_id: vehicleId, start_date: iso(c.startDate)!, end_date: iso(c.endDate),
   latitude: c.latitude ?? null, longitude: c.longitude ?? null, address: c.address ?? null, geofence_id: c.geofenceID ?? null,
   start_battery_level: c.startBatteryLevel ?? null, end_battery_level: c.endBatteryLevel ?? null,
@@ -140,6 +143,6 @@ export const stateFromRow = (r: StateRow, vin: string): StateRecord => ({ id: r.
 
 export interface GeofenceRow { id: number; user_id: string; name: string; latitude: number; longitude: number; radius_m: number; tariff: Tariff | null }
 export const geofenceFromRow = (r: GeofenceRow): Geofence => ({ id: r.id, name: r.name, latitude: r.latitude, longitude: r.longitude, radiusM: r.radius_m, tariff: r.tariff });
-export const geofenceToRow = (g: Geofence, userId: string): Omit<GeofenceRow, "id"> & { id?: number } => ({
-  ...(g.id != null ? { id: g.id } : {}), user_id: userId, name: g.name, latitude: g.latitude, longitude: g.longitude, radius_m: g.radiusM, tariff: g.tariff ?? null,
+export const geofenceToRow = (g: Geofence, userId: string): Omit<GeofenceRow, "id"> => ({
+  user_id: userId, name: g.name, latitude: g.latitude, longitude: g.longitude, radius_m: g.radiusM, tariff: g.tariff ?? null,
 });

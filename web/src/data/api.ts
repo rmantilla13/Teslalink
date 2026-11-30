@@ -78,6 +78,8 @@ export const api = {
     call<{ ok: true }>("/api/settings", { method: "POST", body: JSON.stringify(s) }),
   /** Reads the car now instead of at its next scheduled reading (never wakes it). */
   refreshCar: (vin: string) => call<{ refreshed: boolean; reason?: "fresh" | "busy"; state: string | null }>("/api/vehicles/refresh", { method: "POST", body: JSON.stringify({ vin }) }),
+  /** Wakes the car (Tesla bills it, $0.02) and brings its next reading forward. Owner only. */
+  wakeCar: (vin: string) => call<{ woken: boolean; state: string | null; scheduled: boolean }>("/api/vehicles/wake", { method: "POST", body: JSON.stringify({ vin }) }),
   /** Superchargers near the car, or its software's release notes, from Tesla now (the car must be awake). */
   chargers: (vin: string) => call<{ sites: ChargingSiteSummary[] }>(`/api/vehicles/extra?vin=${encodeURIComponent(vin)}&kind=chargers`),
   releaseNotes: (vin: string) => call<{ notes: ReleaseNoteSummary[] }>(`/api/vehicles/extra?vin=${encodeURIComponent(vin)}&kind=notes`),

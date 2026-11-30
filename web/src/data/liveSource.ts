@@ -23,7 +23,7 @@ export function supabase(): SupabaseClient {
   return client;
 }
 
-const VEHICLE_COLUMNS = "id,user_id,vin,display_name,config,efficiency_kwh_per_km,latest_state,latest_snapshot,last_seen_at,sleep_blocker,poll_error,polling_enabled,next_poll_at,created_at,account_id";
+const VEHICLE_COLUMNS = "id,user_id,vin,display_name,config,efficiency_kwh_per_km,latest_state,latest_snapshot,last_seen_at,sleep_blocker,poll_error,polling_enabled,next_poll_at,created_at,latest_place,account_id";
 const PAGE = 1000; // PostgREST returns at most 1,000 rows per request by default.
 
 /** Logger states (core) in the words the chip uses. */
@@ -85,6 +85,7 @@ export class LiveSource implements DataSource {
       updatedAt: r?.last_seen_at ? Date.parse(r.last_seen_at) : null, sleepBlocker: r?.sleep_blocker ?? null,
       nextPollAt: r?.next_poll_at ? Date.parse(r.next_poll_at) : null, pollError: r?.poll_error ?? null,
       logging: r ? r.polling_enabled && r.account_id != null : false, since: r?.created_at ? Date.parse(r.created_at) : null,
+      place: r?.latest_place?.address ? { address: r.latest_place.address, lat: r.latest_place.lat, lon: r.latest_place.lon } : null,
     };
   }
 

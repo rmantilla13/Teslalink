@@ -74,12 +74,12 @@ function DataPanel() {
 function PhotoCredits() {
   const link = (href: string, text: string) => <a href={href} target="_blank" rel="noreferrer">{text}</a>;
   return (
-    <Panel title="Car images" lightbar={false}>
+    <Panel title="Credits" lightbar={false}>
       <span className="caption">
         A Model 3 or Model Y is shown in its own paint by Tesla's configurator, in its own wheels when TeslaLink knows them. Other cars,
         which the configurator can't draw, and any car until it has reported its paint, get a photo of their model from Wikimedia
-        Commons, with the background removed and scaled down. Tesla and its model names are trademarks of Tesla, Inc.; TeslaLink isn't
-        affiliated with Tesla.
+        Commons, with the background removed and scaled down. Maps and street addresses are © OpenStreetMap contributors (addresses
+        looked up with Nominatim). Icons are from Lucide (ISC licence). Tesla and its model names are trademarks of Tesla, Inc.; TeslaLink isn't affiliated with Tesla.
       </span>
       <ul className="credits">
         {Object.values(VEHICLE_PHOTOS).map((p) => (

@@ -3,7 +3,7 @@
 
 import { useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Glyph, type StateGlyph } from "./Glyph";
+import { Glyph, type GlyphName, type StateGlyph } from "./Glyph";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -13,7 +13,7 @@ export type VehicleState = StateGlyph;
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /** primary = ion fill (once per view), secondary = steel outline, ghost = text only. */
   variant?: "primary" | "secondary" | "ghost" | "danger";
-  icon?: StateGlyph;
+  icon?: GlyphName;
   children: ReactNode;
 }
 
@@ -160,7 +160,7 @@ export function Notice({ tone = "amber", children }: { tone?: Tone | "ion"; chil
   );
 }
 
-export function Empty({ glyph = "info", title, children }: { glyph?: Parameters<typeof Glyph>[0]["name"]; title: string; children?: ReactNode }) {
+export function Empty({ glyph = "info", title, children }: { glyph?: GlyphName; title: string; children?: ReactNode }) {
   return (
     <div className="empty">
       <Glyph name={glyph} size={28} />

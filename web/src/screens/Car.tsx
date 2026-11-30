@@ -4,10 +4,11 @@
 
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { anyDoorOpen, anyTrunkOpen, chargeIsOpen, driveIsOpen, vehicleModelName, type VehicleSnapshot } from "../core/models";
+import { anyDoorOpen, anyTrunkOpen, chargeIsOpen, driveIsOpen, vehicleModelName, type Drive, type VehicleSnapshot } from "../core/models";
 import { api, type ChargingSiteSummary, type ReleaseNoteSummary } from "../data/api";
 import { batteryHealthPercent, weekStats } from "../data/analytics";
 import { usePrefs } from "../data/prefs";
+import { distanceMeters } from "../core/geo";
 import { useLoad, useSource, type CarStatus } from "../data/source";
 import { BatteryBar, Button, ButtonLink, Empty, Notice, PageHead, Panel, Readout, StatTile, StateChip, type Tone } from "../ui/components";
 import { VehicleVisual } from "../ui/CarRender";
@@ -33,9 +34,16 @@ export function Car() {
       s.charges(vin),
       s.geofences(),
     ]);
-    const live = charges.find(chargeIsOpen) ?? null;
-    const samples = live?.id != null ? await s.samples(live.id) : [];
-    return { vehicle, status, drives, charges, live, samples, fences: fenceMap(fences) };
+    // Open rows count only in their own state: one at any other time is one the server hasn't
+    // closed yet, not what the car is doing.
+    const live = status.state === "charging" ? charges.find(chargeIsOpen) ?? null : null;
+    const drive = status.state === "driving" ? drives.find(driveIsOpen) ?? null : null;
+    // The drive in progress: its route so far, for the map while the car is on the road.
+    const [samples, route] = await Promise.all([
+      live?.id != null ? s.samples(live.id) : [],
+      drive?.id != null ? s.positions(drive.id) : [],
+    ]);
+    return { vehicle, status, drives, charges, live, drive, route, samples, fences: fenceMap(fences) };
   }, [vin]);
 
   if (!vin && !loading) {
@@ -57,7 +65,8 @@ export function Car() {
   // option codes), while each snapshot carries the wheels, paint and trim.
   const config = snap?.config ?? vehicle.config;
   const charging = status.state === "charging";
-  const place = whereParked(snap, data.fences, data.drives);
+  const driving = status.state === "driving";
+  const place = driving ? nearPlace(snap, status.place) : whereParked(snap, data.fences, data.drives, status.place);
   const now = Date.now();
   const weekFrom = now - 7 * DAY;
   const week = weekStats(data.drives, data.charges, weekFrom);
@@ -74,6 +83,7 @@ export function Car() {
         title={vehicle.displayName}
         aside={<>
           <Freshness status={status} />
+          {status.logging !== false && (status.state === "asleep" || status.state === "offline") && <WakeButton vin={vehicle.vin} name={vehicle.displayName} />}
           <RefreshButton vin={vehicle.vin} />
           <StateChip state={status.state} detail={chipDetail(status, f)} />
         </>}
@@ -110,15 +120,18 @@ export function Car() {
             <SessionChartsInline samples={data.samples} />
           </Panel>
         ) : snap?.latitude != null && snap.longitude != null ? (
-          <Panel flush title={status.state === "driving" ? "On the road" : `Parked${place ? ` · ${place}` : ""}`}>
-            <RouteMap markers={[{ lat: snap.latitude, lon: snap.longitude, kind: "car" }]} label={`${vehicle.displayName}'s location`} />
+          <Panel flush title={driving ? `On the road${place ? ` · near ${place}` : ""}` : `Parked${place ? ` · ${place}` : ""}`}
+            aside={data.drive?.id != null ? <Link to={`/drives/${data.drive.id}`}>This drive</Link> : undefined}>
+            {/* A new car or a new drive gets a fresh map that follows it, even after a pan or zoom. */}
+            <RouteMap key={`${vehicle.vin}:${data.drive?.id ?? "parked"}`} positions={data.route.length > 1 ? data.route : undefined}
+              markers={[{ lat: snap.latitude, lon: snap.longitude, kind: "car" }]} label={`${vehicle.displayName}'s location`} />
           </Panel>
         ) : (
           <Panel title="Location"><Empty glyph="pin" title="Location not known yet">It appears after the car next reports its position.</Empty></Panel>
         )}
       </div>
 
-      {snap && <RightNow snap={snap} status={status} f={f} />}
+      {snap && <RightNow snap={snap} status={status} drive={data.drive} f={f} />}
       {snap && <FromTesla vin={vehicle.vin} awake={status.state !== "asleep" && status.state !== "offline"} f={f} />}
 
       {recent.length > 0 || hasWeek ? (
@@ -143,7 +156,7 @@ export function Car() {
           {status.since ? `Logging since ${dayLabel(status.since, now, true).toLowerCase()}. ` : ""}Drives, charging sessions and the week's totals appear here as they happen.
         </span>
       )}
-      {data.drives.some(driveIsOpen) && <span className="caption">A drive is in progress; its totals update as the car reports.</span>}
+      {driving && data.drives.some(driveIsOpen) && <span className="caption">A drive is in progress; its totals update as the car reports.</span>}
     </div>
   );
 }
@@ -180,9 +193,42 @@ function RefreshButton({ vin }: { vin: string }) {
   return (
     <>
       {note && <span className="caption" role="status">{note}</span>}
-      <Button variant="secondary" className="tl-btn--sm" onClick={() => void refresh()} disabled={busy}
+      <Button variant="secondary" className="tl-btn--sm" icon="refresh" onClick={() => void refresh()} disabled={busy}
         title="Read the car now. A sleeping car isn't woken: TeslaLink only checks it's still asleep.">
         {busy ? "Reading…" : "Refresh"}
+      </Button>
+    </>
+  );
+}
+
+/** Wakes a sleeping car so it reports again (its next reading follows within a minute). Asks
+ *  first: Tesla bills each wake, and an awake car uses a little battery until it sleeps again. */
+function WakeButton({ vin, name }: { vin: string; name: string }) {
+  const source = useSource();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const wake = async () => {
+    if (!confirm(`Wake ${name}? Tesla bills each wake (about $0.02), and the car uses a little battery while it's awake. It falls asleep again on its own.`)) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await api.wakeCar(vin);
+      setNote(!r.scheduled ? "Woken. TeslaLink is reading the car right now; it shows here with the next reading"
+        : r.state === "online" ? "Awake: the next reading comes within a minute or two"
+        : "Waking: it takes up to 30 seconds; the next reading comes within a minute or two");
+      source.reload();
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {note && <span className="caption" role="status">{note}</span>}
+      <Button variant="secondary" className="tl-btn--sm" icon="power" onClick={() => void wake()} disabled={busy}
+        title="Wake the car so it reports again. Tesla bills each wake (about $0.02).">
+        {busy ? "Waking…" : "Wake"}
       </Button>
     </>
   );
@@ -191,7 +237,7 @@ function RefreshButton({ vin }: { vin: string }) {
 /** Everything else the latest reading says, grouped: what the car is doing (driving or charging),
  *  its battery, the cabin, tires and the car itself. The hero above has the battery level, range,
  *  locks, Sentry and temperatures, so they aren't repeated here. */
-function RightNow({ snap, status, f }: { snap: VehicleSnapshot; status: CarStatus; f: Fmt }) {
+function RightNow({ snap, status, drive, f }: { snap: VehicleSnapshot; status: CarStatus; drive: Drive | null; f: Fmt }) {
   const driving = status.state === "driving";
   const plugged = snap.chargingState != null && snap.chargingState !== "Disconnected";
   const ac = snap.chargerVoltage != null && snap.chargerActualCurrent != null && snap.chargerActualCurrent > 0;
@@ -204,6 +250,8 @@ function RightNow({ snap, status, f }: { snap: VehicleSnapshot; status: CarStatu
             <Readout label="Power" value={snap.powerKw != null ? Math.round(snap.powerKw) : DASH} unit="kW" tone={snap.powerKw != null && snap.powerKw < 0 ? "charge" : undefined} />
             <Readout label="Gear" value={gearName(snap.shiftState)} />
             <Readout label="Heading" value={snap.heading != null ? compass(snap.heading) : DASH} />
+            {drive && <Readout label="This drive" value={f.distanceValue(drive.distanceKm)} unit={f.distanceUnit} />}
+            {drive && <Readout label="Driving for" value={duration((snap.timestamp - drive.startDate) / 60_000)} />}
           </Group>
         )}
         {plugged && (
@@ -389,8 +437,22 @@ function openParts(s: VehicleSnapshot): string | null {
   return null;
 }
 
-/** Where the car is parked: a place's name, else the last drive's destination. */
-function whereParked(snap: VehicleSnapshot | null, fences: ReturnType<typeof fenceMap>, drives: { endDate?: number | null; endGeofenceID?: number | null; endAddress?: string | null; startDate: number }[]): string | null {
+/** Where the car is: a named place, else its address now (OpenStreetMap), else the last drive's
+ *  destination. */
+/** The looked-up address when it was looked up within `meters` of where the car last reported
+ *  (a failed or skipped lookup leaves an older one behind). */
+function addressNear(snap: VehicleSnapshot | null, place: CarStatus["place"], meters: number): string | null {
+  if (!place || snap?.latitude == null || snap.longitude == null) return null;
+  return distanceMeters(place.lat, place.lon, snap.latitude, snap.longitude) <= meters ? place.address : null;
+}
+
+/** Roughly where a moving car is: addresses are looked up at most every 2 minutes while it
+ *  drives, so a few kilometres of slack. */
+function nearPlace(snap: VehicleSnapshot | null, place: CarStatus["place"]): string | null {
+  return addressNear(snap, place, 3_000);
+}
+
+function whereParked(snap: VehicleSnapshot | null, fences: ReturnType<typeof fenceMap>, drives: { endDate?: number | null; endGeofenceID?: number | null; endAddress?: string | null; startDate: number }[], place: CarStatus["place"]): string | null {
   if (snap?.latitude != null && snap.longitude != null) {
     for (const g of fences.values()) {
       const dLat = (g.latitude - snap.latitude) * 111_320;
@@ -398,6 +460,9 @@ function whereParked(snap: VehicleSnapshot | null, fences: ReturnType<typeof fen
       if (Math.hypot(dLat, dLon) <= g.radiusM) return g.name;
     }
   }
+  // The poller looks the place up again once the car is 150 m from the last lookup.
+  const address = addressNear(snap, place, 200);
+  if (address) return address;
   const last = [...drives].filter((d) => d.endDate != null).sort((a, b) => b.startDate - a.startDate)[0];
   return last ? placeName(last.endGeofenceID, last.endAddress, fences) : null;
 }

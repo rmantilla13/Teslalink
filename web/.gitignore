@@ -9,3 +9,4 @@ supabase/.branches/
 
 # Local check pages with sample or real data; never committed
 /_*.html
+*.tsbuildinfo

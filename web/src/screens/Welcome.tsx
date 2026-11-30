@@ -75,7 +75,7 @@ export function Welcome({ linkError }: { linkError: string | null }) {
                   This copy of TeslaLink isn't connected to its Supabase project. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then build it again.
                 </Notice>
               )}
-              <p className="wl-card__foot"><Glyph name="lock" size={14} /><span>Read-only: TeslaLink never unlocks, starts or wakes your car.</span></p>
+              <p className="wl-card__foot"><Glyph name="lock" size={14} /><span>TeslaLink lets your car sleep. It never wakes it on its own and never unlocks or starts it.</span></p>
             </div>
           </section>
         </div>

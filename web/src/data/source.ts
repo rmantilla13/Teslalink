@@ -27,6 +27,9 @@ export interface CarStatus {
   logging?: boolean;
   /** When TeslaLink started logging this car. */
   since?: Millis | null;
+  /** The car's street address (OpenStreetMap) and the point it was looked up for, which can lag
+   *  behind the car: check it's near the latest position before calling it the car's place. */
+  place?: { address: string; lat: number; lon: number } | null;
 }
 
 export interface RangeQuery {

@@ -29,6 +29,9 @@ const retryAfter = (e: unknown): number | null => {
 /** Errors the logger reports up instead of quietly retrying. */
 const FATAL_CODES = new Set(["token_expired", "not_registered_in_region", "wrong_region"]);
 
+/** How many leftover open drives (and charges) one opening closes at most. */
+const STRAY_LIMIT = 20;
+
 export interface LoggerCheckpoint {
   machine: MachineState;
   dueAt: Millis;
@@ -79,7 +82,40 @@ export class VehicleLogger {
   /** A logger restored from its last checkpoint in the store. */
   static async open(opts: { vin: string; source: VehicleDataSource; store: LogStore; settings?: Partial<LoggerSettings>; timeZone?: string }): Promise<VehicleLogger> {
     const checkpoint = await opts.store.get<LoggerCheckpoint>(checkpointKey(opts.vin));
-    return new VehicleLogger({ ...opts, settings: { ...DEFAULT_SETTINGS, ...opts.settings }, checkpoint });
+    const logger = new VehicleLogger({ ...opts, settings: { ...DEFAULT_SETTINGS, ...opts.settings }, checkpoint });
+    await logger.closeStrays();
+    return logger;
+  }
+
+  /** Drives and charges still open in the store while the machine has moved on (a write that
+   *  failed, a lost checkpoint) are finished at their last recorded moment, so they can't stay
+   *  "in progress" for ever. Several can have piled up, so it keeps going (up to a limit) until
+   *  none is left, and stops if one won't close. */
+  private async closeStrays() {
+    const { store, vin } = this;
+    const tag = this.machine.state.tag;
+    try {
+      if (tag !== "driving") {
+        for (let i = 0, last: number | null = null; i < STRAY_LIMIT; i++) {
+          const d = await store.openDrive(vin);
+          if (d?.id == null || d.id === last) break;
+          last = d.id;
+          const positions = await store.positions(d.id);
+          await this.applyOne({ kind: "finishDrive", at: positions.reduce((t, p) => Math.max(t, p.timestamp), d.startDate) });
+        }
+      }
+      if (tag !== "charging") {
+        for (let i = 0, last: number | null = null; i < STRAY_LIMIT; i++) {
+          const c = await store.openCharge(vin);
+          if (c?.id == null || c.id === last) break;
+          last = c.id;
+          const samples = await store.samples(c.id);
+          await this.applyOne({ kind: "finishCharge", at: samples.reduce((t, s) => Math.max(t, s.timestamp), c.startDate) });
+        }
+      }
+    } catch (e) {
+      this.lastError = `storage: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   get state(): LoggerState { return this.machine.state; }
@@ -97,11 +133,19 @@ export class VehicleLogger {
     await this.saveCheckpoint();
   }
 
+  /** Brings the next request forward to `at` when it's planned later (the car was just woken, or
+   *  logging was turned back on). Unlike userBecameActive, it doesn't count as someone using the
+   *  car, so an idle car is still left to sleep. */
+  dueNoLaterThan(at: Millis) {
+    this.dueAtMs = Math.min(this.dueAtMs, at);
+  }
+
   /** Performs the next request if it's due (or forced); returns the plan for the one after. */
   async poll(now: Millis = Date.now(), force = false): Promise<PollPlan> {
     if (!force && now < this.dueAtMs) return this.machine.nextPoll;
     let event: LoggerEvent;
     let wait: number | null = null;
+    let fellBack = false;
     try {
       if (this.machine.nextPoll.request === "statusOnly") {
         event = { kind: "status", state: await this.source.status(this.vin, now), at: now };
@@ -114,6 +158,7 @@ export class VehicleLogger {
           // Fell asleep or went offline between the state check and the data request.
           if (errorCode(e) !== "vehicle_unavailable") throw e;
           event = { kind: "status", state: await this.source.status(this.vin, now), at: now };
+          fellBack = true;
         }
       }
       this.lastError = null;
@@ -131,6 +176,9 @@ export class VehicleLogger {
       }
     }
     await this.apply(this.machine.handle(event));
+    // Tesla lists the car as online but its data just didn't come (still connecting, a weak
+    // signal): don't ask again straight away, or the two billed requests repeat back to back.
+    if (fellBack && this.machine.nextPoll.request === "vehicleData") wait = Math.max(wait ?? 0, this.machine.settings.retryInterval);
     // Rate limited: respect the server's Retry-After.
     this.dueAtMs = now + Math.max(wait ?? 0, this.machine.nextPoll.after) * 1000;
     await this.saveCheckpoint();

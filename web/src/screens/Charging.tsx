@@ -23,15 +23,16 @@ export function Charging() {
   const [days, setDays] = useState(90);
   const { data } = useLoad(async (s) => {
     if (!vin) return null;
-    const [charges, fences, vehicle] = await Promise.all([
-      s.charges(vin, { from: Date.now() - days * DAY }), s.geofences(), s.vehicles().then((v) => v.find((x) => x.vin === vin) ?? null),
+    const [charges, fences, vehicle, status] = await Promise.all([
+      s.charges(vin, { from: Date.now() - days * DAY }), s.geofences(), s.vehicles().then((v) => v.find((x) => x.vin === vin) ?? null), s.status(vin),
     ]);
-    return { charges, fences: fenceMap(fences), vehicle };
+    return { charges, fences: fenceMap(fences), vehicle, status };
   }, [vin, days]);
 
   if (!data) return <div className="page"><PageHead title="Charging" /></div>;
   const charges = [...data.charges].sort((a, b) => b.startDate - a.startDate);
-  const live = charges.find(chargeIsOpen);
+  // Only while the car charges: an open session at any other time hasn't been closed yet.
+  const live = data.status.state === "charging" ? charges.find(chargeIsOpen) : undefined;
   const monthStart = (() => { const d = new Date(); d.setDate(1); d.setHours(0, 0, 0, 0); return d.getTime(); })();
   const month = charges.filter((c) => c.startDate >= monthStart && !chargeIsOpen(c));
   const kwh = month.reduce((s, c) => s + (c.energyAddedKwh ?? 0), 0);

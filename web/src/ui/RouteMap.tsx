@@ -38,81 +38,119 @@ export function RouteMap({ positions, route, markers = [], short, label, interac
   return <MapView key={scheme} positions={positions} route={route} markers={markers} short={short} label={label} interactive={interactive} light={scheme === "light"} />;
 }
 
+type Point = { lat: number; lon: number; speed: number | null };
+type Live = { map: MapLibreMap; maplibre: typeof import("maplibre-gl"); loaded: boolean; userMoved: boolean; drawn: boolean; markers: { kind: Marker["kind"]; marker: import("maplibre-gl").Marker }[] };
+
+const pointsOf = (positions?: Position[], route?: RoutePoint[] | null): Point[] =>
+  positions?.length ? positions.map((p) => ({ lat: p.latitude, lon: p.longitude, speed: p.speedKmh ?? null })) :
+    (route ?? []).map((p) => ({ lat: p.lat, lon: p.lon, speed: null }));
+
+function boundsOf(pts: Point[], markers: Marker[]): [[number, number], [number, number]] | null {
+  const all = [...pts.map((p) => [p.lon, p.lat]), ...markers.map((m) => [m.lon, m.lat])];
+  if (all.length === 0) return null;
+  const lons = all.map((p) => p[0]), lats = all.map((p) => p[1]);
+  return [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
+}
+
+const FIT = { padding: 40, maxZoom: 15 };
+
+/** The map is built once (per theme) and its route and markers are updated in place, so a drive
+ *  that grows every 15 seconds doesn't rebuild it, and someone who pans or zooms keeps their view.
+ *  Until they do, it follows the route and the car. */
 function MapView({ positions, route, markers, short, label, interactive, light }: {
   positions?: Position[]; route?: RoutePoint[] | null; markers: Marker[]; short?: boolean; label: string; interactive: boolean; light: boolean;
 }) {
   const el = useRef<HTMLDivElement | null>(null);
+  const live = useRef<Live | null>(null);
   const [failed, setFailed] = useState(false);
-  // Reloads hand over new arrays with the same content; only rebuild the map when it changes.
+  const [loaded, setLoaded] = useState(0);
+  // Reloads hand over new arrays with the same content; only redraw when it changes.
   const dataKey = JSON.stringify([
     positions?.length ?? 0, positions?.[0]?.timestamp, positions?.[positions.length - 1]?.timestamp,
     route?.length ?? 0, route?.[0], route?.[route.length - 1], markers,
   ]);
+  const hasData = !!boundsOf(pointsOf(positions, route), markers);
 
+  // Build the map.
   useEffect(() => {
-    if (!el.current) return;
+    if (!el.current || !hasData) return;
     let map: MapLibreMap | null = null;
     let cancelled = false;
-    const pts = positions?.length ? positions.map((p) => ({ lat: p.latitude, lon: p.longitude, speed: p.speedKmh ?? null })) :
-      (route ?? []).map((p) => ({ lat: p.lat, lon: p.lon, speed: null as number | null }));
-    const all = [...pts.map((p) => [p.lon, p.lat] as [number, number]), ...markers.map((m) => [m.lon, m.lat] as [number, number])];
-    if (all.length === 0) return;
-
     import("maplibre-gl").then((maplibre) => {
       if (cancelled || !el.current) return;
       maplibre.setWorkerUrl(workerUrl);
-      const lons = all.map((p) => p[0]), lats = all.map((p) => p[1]);
-      const bounds: [[number, number], [number, number]] = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
+      const bounds = boundsOf(pointsOf(positions, route), markers)!;
       const m = new maplibre.Map({
         container: el.current,
         style: light ? STYLE_LIGHT : STYLE_DARK,
-        bounds, fitBoundsOptions: { padding: 40, maxZoom: 15 },
+        bounds, fitBoundsOptions: FIT,
         interactive, attributionControl: { compact: true },
       });
       map = m;
+      const state: Live = { map: m, maplibre, loaded: false, userMoved: false, drawn: false, markers: [] };
+      live.current = state;
       m.on("error", (e) => { if (String(e.error?.message ?? "").includes("style")) setFailed(true); });
+      // Only a person's pan or zoom carries the browser event; the map's own fits don't.
+      m.on("movestart", (e) => { if ((e as { originalEvent?: unknown }).originalEvent) state.userMoved = true; });
       m.on("load", () => {
-        const map = m;
         // Start the attribution folded into its (i) button; it opens on a tap.
         el.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-        const ion = token("--ion"), steel = token("--edge-strong"), lightbar = light ? token("--ion") : token("--lightbar");
-        if (pts.length > 1) {
-          const hasSpeed = pts.some((p) => p.speed != null);
-          const maxSpeed = Math.max(1, ...pts.map((p) => p.speed ?? 0));
-          map.addSource("route", {
-            type: "geojson",
-            data: {
-              type: "FeatureCollection",
-              features: pts.slice(1).map((p, i) => ({
-                type: "Feature", properties: { speed: ((pts[i].speed ?? 0) + (p.speed ?? 0)) / 2 },
-                geometry: { type: "LineString", coordinates: [[pts[i].lon, pts[i].lat], [p.lon, p.lat]] },
-              })),
-            },
-          });
-          map.addLayer({ id: "route-glow", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": ion, "line-width": 9, "line-opacity": 0.18, "line-blur": 4 } });
-          map.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-width": 3.5,
-              "line-color": hasSpeed
-                ? ["interpolate", ["linear"], ["get", "speed"], 0, steel, maxSpeed * 0.55, ion, maxSpeed, lightbar]
-                : ion,
-            } });
-        }
-        for (const m of markers) {
-          const dot = document.createElement("div");
-          const color = m.kind === "end" ? token("--ink") : m.kind === "charge" ? token("--charge") : m.kind === "car" ? token("--ion") : token("--charge");
-          dot.style.cssText = `width:12px;height:12px;background:${color};box-shadow:0 0 0 3px ${token("--surface-1")},0 0 12px ${color};` +
-            (m.kind === "car" || m.kind === "charge" ? "border-radius:9999px;" : "");
-          dot.setAttribute("aria-hidden", "true");
-          new maplibre.Marker({ element: dot }).setLngLat([m.lon, m.lat]).addTo(map);
-        }
+        const ion = token("--ion");
+        m.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        m.addLayer({ id: "route-glow", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": ion, "line-width": 9, "line-opacity": 0.18, "line-blur": 4 } });
+        m.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-width": 3.5, "line-color": ion } });
+        state.loaded = true;
+        setLoaded((n) => n + 1);
       });
     }).catch(() => setFailed(true));
 
-    return () => { cancelled = true; map?.remove(); };
+    return () => { cancelled = true; live.current = null; map?.remove(); };
+    // Built from the data at hand; later data is drawn by the effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataKey, interactive, light]);
+  }, [hasData, interactive, light]);
+
+  // Draw the route and markers: once the map has loaded, then whenever they change.
+  useEffect(() => {
+    const state = live.current;
+    if (!state?.loaded) return;
+    const { map, maplibre } = state;
+    const pts = pointsOf(positions, route);
+    const ion = token("--ion"), steel = token("--edge-strong"), lightbar = light ? token("--ion") : token("--lightbar");
+    const hasSpeed = pts.some((p) => p.speed != null);
+    const maxSpeed = Math.max(1, ...pts.map((p) => p.speed ?? 0));
+    (map.getSource("route") as import("maplibre-gl").GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: pts.length > 1 ? pts.slice(1).map((p, i) => ({
+        type: "Feature", properties: { speed: ((pts[i].speed ?? 0) + (p.speed ?? 0)) / 2 },
+        geometry: { type: "LineString", coordinates: [[pts[i].lon, pts[i].lat], [p.lon, p.lat]] },
+      })) : [],
+    });
+    map.setPaintProperty("route", "line-color", hasSpeed
+      ? ["interpolate", ["linear"], ["get", "speed"], 0, steel, maxSpeed * 0.55, ion, maxSpeed, lightbar]
+      : ion);
+
+    // Markers: move the ones that are still there, replace the rest.
+    markers.forEach((mk, i) => {
+      const have = state.markers[i];
+      if (have && have.kind === mk.kind) { have.marker.setLngLat([mk.lon, mk.lat]); return; }
+      have?.marker.remove();
+      const dot = document.createElement("div");
+      const color = mk.kind === "end" ? token("--ink") : mk.kind === "charge" ? token("--charge") : mk.kind === "car" ? token("--ion") : token("--charge");
+      dot.style.cssText = `width:12px;height:12px;background:${color};box-shadow:0 0 0 3px ${token("--surface-1")},0 0 12px ${color};` +
+        (mk.kind === "car" || mk.kind === "charge" ? "border-radius:9999px;" : "");
+      dot.setAttribute("aria-hidden", "true");
+      state.markers[i] = { kind: mk.kind, marker: new maplibre.Marker({ element: dot }).setLngLat([mk.lon, mk.lat]).addTo(map) };
+    });
+    for (const extra of state.markers.splice(markers.length)) extra.marker.remove();
+
+    // Follow the route and the car until someone moves the map themselves.
+    const bounds = boundsOf(pts, markers);
+    if (bounds && !state.userMoved) map.fitBounds(bounds, { ...FIT, duration: state.drawn ? 600 : 0 });
+    state.drawn = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, dataKey]);
 
   if (failed) return <div className={`map${short ? " map--short" : ""}`} role="img" aria-label={label}><RouteSketch points={route ?? positions?.map((p) => ({ lat: p.latitude, lon: p.longitude })) ?? []} /></div>;
   return <div ref={el} className={`map${short ? " map--short" : ""}`} role="img" aria-label={label} />;

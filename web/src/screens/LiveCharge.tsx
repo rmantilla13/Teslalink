@@ -16,7 +16,8 @@ export function LiveCharge() {
   const { data } = useLoad(async (s) => {
     if (!vin) return null;
     const [status, charges, fences] = await Promise.all([s.status(vin), s.charges(vin, { from: Date.now() - 3 * 86_400_000 }), s.geofences()]);
-    const live = charges.find(chargeIsOpen) ?? null;
+    // Only while the car charges: an open session at any other time hasn't been closed yet.
+    const live = status.state === "charging" ? charges.find(chargeIsOpen) ?? null : null;
     const samples = live?.id != null ? await s.samples(live.id) : [];
     return { status, live, samples, fences: fenceMap(fences) };
   }, [vin]);

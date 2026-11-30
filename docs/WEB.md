@@ -36,8 +36,9 @@ own logic, ported from the Swift core.
   with RLS on and no policies, so only the service role can read them.
 - **`web/api/`**: Vercel functions: Tesla sign-in (server-side code exchange with the client
   secret), the poller and Refresh now (sharing `_lib/poller.ts`), checking an account for new
-  cars and for TeslaLink's virtual key, nearby chargers and release notes on request, and the
-  owner's setup (which settings are missing, and registering the site with Tesla).
+  cars and for TeslaLink's virtual key, nearby chargers and release notes on request, waking a
+  car when the owner asks, and the owner's setup (which settings are missing, and registering
+  the site with Tesla).
 
 ## The poller and what it costs
 
@@ -46,10 +47,12 @@ Tesla bills every Fleet API request that returns a status below 500, including "
 per developer account (developer.tesla.com, checked 2026-11-29). Polling one car once a
 minute around the clock would cost about $86 a month, so the poller is careful:
 
-- It runs every minute but only touches cars whose `next_poll_at` is due, under a per-car
-  lease so overlapping runs never poll the same car twice.
+- It runs every minute but only touches cars whose `next_poll_at` is due (or due within 15 s,
+  which the run waits for, so a car due just after a run starts isn't a minute late), under a
+  per-car lease so overlapping runs never poll the same car twice.
 - It checks the car's state with the vehicle endpoint first and calls `vehicle_data` only when
-  the car is online. It **never wakes the car**.
+  the car is online. When Tesla lists the car as online but `vehicle_data` doesn't come (still
+  connecting, a weak signal), it waits a minute before asking again instead of retrying at once. It **never wakes the car** on its own; only the owner's Wake button does.
 - Cadence follows the iOS logger's defaults: frequent while driving or charging, then it stops
   asking an idle car for data so the car can fall asleep, and only checks occasionally while
   it sleeps.
@@ -81,6 +84,33 @@ car: an asleep car only gets a connection check. A car that's awake gets a full 
 someone is looking, the logger then keeps reading it every 2 minutes for up to 15 (about seven
 requests, roughly $0.014) before letting it sleep again. At most one refresh per car every 30
 seconds.
+
+**While the car drives or charges**, the run that holds its lease writes every reading to the
+car's row as it comes (every 15 seconds while driving), not only when it lets go of the car, and
+the site listens for changes to that row. The Car screen then shows the drive in progress: its
+route so far on the map (updated in place, so a pan or zoom stays put; until then it follows the
+car), distance and time, speed, power and heading.
+
+**Wake** (on the Car screen while a car is asleep or offline) asks Tesla to wake the car, after a
+confirmation that names the cost: a wake is billed at $0.02 and counted with the month's
+requests, and Tesla allows three a minute per car. It then sets the car's next reading 30 seconds
+out, under the car's lease so a run polling it can't put its old plan back, and the cron honours a
+`next_poll_at` earlier than the logger's own plan (turning logging back on works the same way).
+If the car isn't online yet when that run checks, the run looks again every 10 seconds until its
+deadline rather than waiting out the 15-minute sleep interval. The site shows the car awake within
+a minute or two. For the owner and their own cars, and only
+while the car is being logged (a paused car wouldn't be read afterwards).
+
+**Addresses**: the poller turns coordinates into a short street address ("12 Main St, Town") with
+OpenStreetMap's Nominatim, which is free and needs no key. Its usage policy asks for an
+identifying User-Agent, at most one request a second and no bulk use, so the poller looks up at
+most a few points per run, one at a time: where the car is now (only when it has moved more than
+150 m; at most every 2 minutes while it drives), where drives start and end, and where it
+charges, filling in older ones a few at a time. Only coordinates are sent, rounded to about a
+metre. Addresses are © OpenStreetMap contributors (ODbL), credited in Settings. A named place
+(Home, Work) still wins over the address, and the site uses the current address only when it was
+looked up within 200 m of the car's latest position (3 km while driving), since a failed lookup
+leaves the previous one behind.
 
 Known limit: a drive that starts while the car is asleep is picked up late, by up to the idle
 check interval. Tesla's Fleet Telemetry (streaming, about $0.007 per car-hour) fixes that and
@@ -294,11 +324,23 @@ Done:
 - **Getting ready for controls**: Settings shows whether each account granted control access,
   Grant control access asks for the command scopes, and Check keys asks Tesla which cars have
   TeslaLink's key.
+- **Drives that never finished (fixed 2026-11-30)**: saving a drive or charge sent its id, which
+  Postgres refuses for identity columns, so a drive's running totals and its finish never saved
+  and it stayed "in progress" with no figures. The converters no longer send the id, and opening
+  a car's logger now closes every drive or charge it left open after the car stopped (each at its
+  last reported position), so stuck drives close themselves on the next reading. The Car screen
+  shows an open drive only while the car is driving.
+- **Live while driving, Wake, addresses and Lucide icons**: see the poller section above. The
+  `vehicles.latest_place` column (`20261130200000_vehicle_place.sql`) went onto the live database
+  before this code deployed; any later migration the code reads must likewise go first, since
+  Supabase refuses a whole read that names a missing column. Icons
+  come from Lucide (`lucide-react`, ISC, pinned), drawn with square caps and mitred joins.
 
 Not done or not verified:
-- **Refresh now, the extras and Check keys** haven't run against Tesla yet. Tesla doesn't
+- **Refresh now, Wake, the extras and Check keys** haven't run against Tesla yet. Tesla doesn't
   document the nearby-chargers, release-notes or fleet-status answers field by field, so their
-  parsers take what's there and well-typed (`web/src/core/fleet/extras.ts`).
+  parsers take what's there and well-typed (`web/src/core/fleet/extras.ts`). Its docs don't name
+  the scope `wake_up` needs either; if it refuses, Grant control access asks for every scope.
 - **Car controls**: not built yet (see Car controls above).
 - Tesla doesn't document what the registration check returns for an unregistered domain; the
   site takes a 404 to mean "not registered".
@@ -307,8 +349,6 @@ Not done or not verified:
 - A real Tesla account and car: decoding is tested against the hand-written sample only.
 - China: registering needs a separate developer app at developer.tesla.cn, so Server setup
   offers North America and Europe only.
-- Street addresses for places that aren't named geofences (the iOS app used Apple's geocoder;
-  the server would need a geocoding service, which sends coordinates to a third party).
 - The vehicle endpoint's pricing category (it sets the cost of the sleep checks).
 - Pausing logging per car works from Settings › Tesla accounts, but changing the polling
   intervals still means editing `user_settings.logger_settings` by hand; there's no screen yet.

@@ -16,7 +16,7 @@ export async function POST(req: Request): Promise<Response> {
     if (!vin) return json({ error: "Which car?" }, 400);
 
     const db = adminClient();
-    const { data } = await db.from("vehicles").select("id,user_id,vin,account_id,polling_enabled,updated_at,latest_state")
+    const { data } = await db.from("vehicles").select("id,user_id,vin,account_id,polling_enabled,updated_at,latest_state,latest_place")
       .eq("user_id", user.id).eq("vin", vin).maybeSingle();
     const car = data as (DueVehicle & { account_id: string | null; polling_enabled: boolean; updated_at: string; latest_state: string | null }) | null;
     if (!car) return json({ error: "That car isn't linked to you." }, 404);

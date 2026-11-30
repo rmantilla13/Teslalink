@@ -7,6 +7,7 @@ import { REGION_NAME, type FleetRegion } from "../../src/core/fleet/accounts.js"
 import { FleetClient } from "../../src/core/fleet/client.js";
 import { VehicleLogger } from "../../src/core/logger.js";
 import { SLEEP_BLOCKER_LABEL, type LoggerSettings } from "../../src/core/stateMachine.js";
+import { Geocoder, placeIsStale, type Place } from "./geocode.js";
 import { PgStore } from "./pgStore.js";
 import { AccountTokens, teslaApp, UsageCounter } from "./tesla.js";
 import { accountProblem } from "./vehicles.js";
@@ -31,7 +32,13 @@ const ACCOUNT_PROBLEM_WAIT_MS = 3_600_000;
 const OTHER_FAILURE_WAIT_MS = 300_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export interface DueVehicle { id: number; user_id: string; vin: string; account_id: string }
+export interface DueVehicle { id: number; user_id: string; vin: string; account_id: string; latest_place?: Place | null; next_poll_at?: string | null }
+
+/** How often a car that was just woken is checked again within the run, until it's online. */
+const RECHECK_AFTER_WAKE_MS = 10_000;
+
+/** Place lookups (Nominatim) per run, across all its cars, to stay well inside its usage policy. */
+const PLACE_LOOKUPS_PER_RUN = 3;
 interface Account { id: string; user_id: string; region: FleetRegion; status: string }
 type UserSettings = { user_id: string; time_zone: string; logger_settings: Partial<LoggerSettings> };
 
@@ -49,6 +56,8 @@ export async function lease(db: SupabaseClient, vehicleId: number, runId: string
  *  provider per account so a refresh happens once. */
 export class PollRun {
   readonly usage = new UsageCounter();
+  readonly geocoder = new Geocoder();
+  private placeLookups = 0;
   private readonly tokens = new Map<string, AccountTokens>();
   private readonly recovered = new Set<string>();
 
@@ -67,6 +76,23 @@ export class PollRun {
     return new PollRun(db, runId,
       new Map(((accountRows ?? []) as Account[]).map((a) => [a.id, a])),
       new Map(((settingRows ?? []) as UserSettings[]).map((s) => [s.user_id, s])));
+  }
+
+  /** The car's current place in words, when it moved since the last lookup (null: keep it). */
+  private async placeFor(v: DueVehicle, logger: VehicleLogger): Promise<Place | null> {
+    const s = logger.latest;
+    if (s?.latitude == null || s.longitude == null || this.placeLookups >= PLACE_LOOKUPS_PER_RUN) return null;
+    if (!placeIsStale(v.latest_place, s.latitude, s.longitude, logger.state.tag === "driving", Date.now())) return null;
+    this.placeLookups++;
+    const address = await this.geocoder.reverse(s.latitude, s.longitude);
+    return address ? { lat: s.latitude, lon: s.longitude, address, at: Date.now() } : null;
+  }
+
+  /** Writes the latest reading to the car's row while this run still holds its lease. */
+  private async publish(v: DueVehicle, logger: VehicleLogger) {
+    const { error } = await this.db.from("vehicles").update({ ...liveFields(logger), updated_at: new Date().toISOString() })
+      .eq("id", v.id).eq("lease_owner", this.runId);
+    if (error) console.error(`publish ${v.vin.slice(-4)}:`, error.message);
   }
 
   /** Polls one leased car and releases it. `deadline` set (the cron): poll again within the run
@@ -88,6 +114,11 @@ export class PollRun {
       const client = new FleetClient({ region: account.region, tokens: auth, onRequest: (i) => this.usage.add(v.id, v.user_id, i.status) });
       const s = this.settings.get(v.user_id);
       logger = await VehicleLogger.open({ vin: v.vin, source: client, store: new PgStore(db, v.user_id), settings: { ...SERVER_DEFAULTS, ...s?.logger_settings }, timeZone: s?.time_zone });
+      // The row's next reading was brought forward (Wake, or logging turned back on) past what the
+      // logger planned: honour it. Otherwise the row always follows the logger's own plan.
+      const asked = v.next_poll_at ? Date.parse(v.next_poll_at) : NaN;
+      const broughtForward = Number.isFinite(asked) && asked < logger.dueAt - 1_000;
+      if (broughtForward) logger.dueNoLaterThan(asked);
       if (opts.userAsked) {
         await logger.userBecameActive(Date.now());
         await logger.poll(Date.now(), true);
@@ -97,6 +128,17 @@ export class PollRun {
         // Poll now, then again within this run while the next request falls before the deadline.
         for (;;) {
           await logger.poll(Date.now());
+          // While it drives or charges, every reading goes out as it comes (the site listens for
+          // changes to the row) instead of once at the end of the run.
+          if (logger.state.tag === "driving" || logger.state.tag === "charging") await this.publish(v, logger);
+          // Just woken (or logging just turned back on) and not online yet: a waking car takes up
+          // to about 30 seconds, so look again every 10 seconds for the rest of this run instead of
+          // waiting out the 15-minute sleep interval. Only within the run: the logger's own plan is
+          // what gets saved, so the next run doesn't take it for another early reading.
+          const recheckAt = Date.now() + RECHECK_AFTER_WAKE_MS;
+          if (broughtForward && Date.now() >= asked && opts.deadline != null && recheckAt <= opts.deadline - 2_000 &&
+            (logger.state.tag === "asleep" || logger.state.tag === "offline") && logger.nextPoll.request === "statusOnly")
+            logger.dueNoLaterThan(recheckAt);
           if (opts.deadline == null || logger.dueAt > opts.deadline - 2_000) break;
           await sleep(Math.max(0, logger.dueAt - Date.now()));
         }
@@ -119,20 +161,26 @@ export class PollRun {
     // Count this car's requests while its lease still keeps other runs off its usage row.
     try { await this.usage.flush(db, v.id); } catch (e) { console.error(`usage ${v.vin.slice(-4)}:`, e); }
 
-    const latest = logger?.latest ?? null;
     const wait = problem ? ACCOUNT_PROBLEM_WAIT_MS : failure ? OTHER_FAILURE_WAIT_MS : 5_000;
+    const place = logger ? await this.placeFor(v, logger) : null;
     await release(db, v.id, runId, {
+      ...(place ? { latest_place: place } : {}),
       next_poll_at: new Date(Math.max(failure ? 0 : logger?.dueAt ?? 0, Date.now() + wait)).toISOString(),
-      ...(logger ? {
-        latest_state: logger.state.tag === "start" ? null : logger.state.tag,
-        sleep_blocker: logger.sleepBlocker ? SLEEP_BLOCKER_LABEL[logger.sleepBlocker].toLowerCase() : null,
-      } : {}),
-      latest_snapshot: latest,
-      last_seen_at: latest ? new Date(latest.timestamp).toISOString() : null,
+      ...(logger ? liveFields(logger) : {}),
       poll_error: problem ?? failure?.message ?? logger?.lastError ?? null,
     });
     return { vin: v.vin, state: logger?.state.tag, ...(failure ? { error: problem ?? failure.message } : {}) };
   }
+}
+
+/** What the site shows between polls, from the logger as it stands. */
+function liveFields(logger: VehicleLogger): Record<string, unknown> {
+  const latest = logger.latest;
+  return {
+    latest_state: logger.state.tag === "start" ? null : logger.state.tag,
+    sleep_blocker: logger.sleepBlocker ? SLEEP_BLOCKER_LABEL[logger.sleepBlocker].toLowerCase() : null,
+    ...(latest ? { latest_snapshot: latest, last_seen_at: new Date(latest.timestamp).toISOString() } : {}),
+  };
 }
 
 async function release(db: SupabaseClient, vehicleId: number, runId: string, fields: Record<string, unknown>) {
