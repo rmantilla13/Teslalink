@@ -1,4 +1,5 @@
-// Port of Demo/DemoData.swift: sample data so TeslaLink can be explored without a Tesla account.
+// Port of Demo/DemoData.swift: a simulated car and generated history. On the web it's test data
+// only (engine.test.ts runs the logger end to end on it); the site shows real cars only.
 // Generated deterministically from a seed, through the same summarizers the real logger uses, so
 // the numbers are internally consistent.
 

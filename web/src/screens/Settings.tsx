@@ -1,5 +1,5 @@
-// Settings: display, places and their electricity prices, your data, and (on the live site) the
-// Tesla connection and how often the server reads the car.
+// Settings: display, the server's setup and Tesla accounts, places and their electricity prices,
+// and your data.
 
 import { useState, type ReactNode } from "react";
 import type { Geofence, Tariff } from "../core/models";
@@ -8,16 +8,13 @@ import { useLoad, useSource } from "../data/source";
 import { Button, Empty, Notice, PageHead, Panel, Segmented } from "../ui/components";
 import { Fmt, type UnitSystem } from "../ui/format";
 import { photoURL, VEHICLE_PHOTOS } from "../ui/vehiclePhotos";
+import { Connection } from "./Connection";
 
-export function Settings({ connection }: { connection?: ReactNode }) {
+export function Settings({ email }: { email: string | null }) {
   const prefs = usePrefs();
-  const source = useSource();
   return (
     <div className="page">
       <PageHead title="Settings" />
-      {source.mode === "demo" && (
-        <Notice tone="ion">You're looking at a simulated car and generated history, kept in this browser only. Connect your Tesla once the TeslaLink server is set up.</Notice>
-      )}
       <div className="grid-2">
         <div className="stack">
           <Panel title="Display">
@@ -30,7 +27,7 @@ export function Settings({ connection }: { connection?: ReactNode }) {
                 format={(t) => ({ system: "System", dark: "Night", light: "Daylight" })[t]} onChange={(theme) => setPrefs({ theme })} />
             </Setting>
           </Panel>
-          {connection}
+          <Connection email={email} />
           <DataPanel />
           <PhotoCredits />
         </div>

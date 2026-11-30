@@ -35,7 +35,6 @@ export function carState(s: string | null | undefined): CarState {
 }
 
 export class LiveSource implements DataSource {
-  readonly mode = "live" as const;
   private vehiclesByVin = new Map<string, VehicleRow>();
   private listeners = new Set<() => void>();
   private channel: RealtimeChannel | null = null;

@@ -6,7 +6,7 @@ import { anyDoorOpen, anyTrunkOpen, chargeIsOpen, driveIsOpen, vehicleModelName,
 import { batteryHealthPercent, weekStats } from "../data/analytics";
 import { usePrefs } from "../data/prefs";
 import { useLoad, type CarStatus } from "../data/source";
-import { BatteryBar, Empty, PageHead, Panel, Readout, StatTile, StateChip } from "../ui/components";
+import { BatteryBar, ButtonLink, Empty, PageHead, Panel, Readout, StatTile, StateChip } from "../ui/components";
 import { VehicleVisual } from "../ui/CarRender";
 import { DASH, duration, Fmt, updatedAgo } from "../ui/format";
 import { fenceMap, placeName } from "../ui/places";
@@ -38,7 +38,10 @@ export function Car() {
     return (
       <div className="page">
         <PageHead title="Your car" />
-        <Panel><Empty glyph="online" title="No cars yet">Cars appear here once a Tesla account is connected in Settings.</Empty></Panel>
+        <Panel>
+          <Empty glyph="online" title="No cars yet">Cars appear here once a Tesla account is connected in Settings.</Empty>
+          <div style={{ display: "grid", placeItems: "center" }}><ButtonLink to="/settings">Open Settings</ButtonLink></div>
+        </Panel>
       </div>
     );
   }

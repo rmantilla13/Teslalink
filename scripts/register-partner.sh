@@ -12,8 +12,10 @@
 # that fills in the app's developer app details on the phone. Already registered? Print just
 # the link with LINK_ONLY=1 (DOMAIN isn't needed then). REDIRECT_URI defaults to the app's own.
 #
-# For the web site (docs/WEB.md): SITE=web puts the public key in
-# web/public/.well-known/appspecific/, so deploying the site serves it, and skips the phone link.
+# For the web site (docs/WEB.md): the key pair already exists (private-key.pem here, the public
+# key in web/public/.well-known/appspecific/), and Settings › Server setup › Register with Tesla
+# does the registration with the secret already on the server. This script still works for it:
+# SITE=web skips the phone link.
 # Run it from the repository root. private-key.pem is git-ignored: keep it safe, Tesla needs it
 # again only for vehicle commands and Fleet Telemetry, which TeslaLink doesn't use yet.
 set -euo pipefail

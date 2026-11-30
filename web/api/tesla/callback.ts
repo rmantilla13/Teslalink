@@ -5,14 +5,24 @@
 import { claimsRegion, REGION_NAME, type FleetRegion } from "../../src/core/fleet/accounts.js";
 import { exchangeCode } from "../../src/core/fleet/auth.js";
 import { FleetClient, FleetError } from "../../src/core/fleet/client.js";
-import { modelFromVIN } from "../../src/core/fleet/models.js";
-import { adminClient } from "../_lib/supabase.js";
+import { adminClient, MissingSetting } from "../_lib/supabase.js";
 import { publicOrigin, saveTokens, teslaApp } from "../_lib/tesla.js";
+import { accountProblem, syncVehicles } from "../_lib/vehicles.js";
 
 const back = (req: Request, message: string | null) =>
   Response.redirect(`${publicOrigin(req)}/settings?tesla=${encodeURIComponent(message ?? "linked")}`, 302);
 
 export async function GET(req: Request): Promise<Response> {
+  try {
+    return await link(req);
+  } catch (e) {
+    if (e instanceof MissingSetting) return back(req, `The server isn't set up yet: ${e.setting} is missing. Add it in Vercel and redeploy.`);
+    console.error(e);
+    return back(req, "Something went wrong while linking the account. Try again.");
+  }
+}
+
+async function link(req: Request): Promise<Response> {
   const q = new URL(req.url).searchParams;
   const state = q.get("state"), code = q.get("code");
   if (q.get("error")) return back(req, q.get("error_description") ?? "Tesla sign-in was cancelled.");
@@ -64,27 +74,13 @@ export async function GET(req: Request): Promise<Response> {
   }
   await saveTokens(db, accountId, p.user_id, signIn.token);
 
-  // Its cars. A car another of this user's accounts already logs keeps its first account.
+  // Its cars.
   try {
     const client = new FleetClient({ region: p.region, tokens: { validAccessToken: async () => signIn.token.accessToken, forceRefresh: async () => signIn.token.accessToken } });
-    const cars = await client.vehicles();
-    for (const car of cars) {
-      const { data: existing } = await db.from("vehicles").select("id,account_id").eq("user_id", p.user_id).eq("vin", car.vin).maybeSingle();
-      const row = existing as { id: number; account_id: string | null } | null;
-      if (row) {
-        if (!row.account_id) await db.from("vehicles").update({ account_id: accountId, polling_enabled: true, next_poll_at: new Date().toISOString(), poll_error: null }).eq("id", row.id);
-      } else {
-        await db.from("vehicles").insert({
-          user_id: p.user_id, account_id: accountId, vin: car.vin, tesla_id: car.id ?? null, display_name: car.display_name || "Tesla",
-          config: { model: modelFromVIN(car.vin), optionCodes: (car.option_codes ?? "").split(",").filter(Boolean) },
-          next_poll_at: new Date().toISOString(),
-        });
-      }
-    }
+    await syncVehicles(db, p.user_id, accountId, await client.vehicles());
   } catch (e) {
-    const message = e instanceof FleetError && e.code === "not_registered_in_region"
-      ? `TeslaLink isn't registered in ${REGION_NAME[p.region]} yet. Run scripts/register-partner.sh for that region.`
-      : "Signed in, but Tesla didn't list the account's cars. Reload vehicles from Settings later.";
+    const message = (e instanceof FleetError ? accountProblem(e.code, REGION_NAME[p.region]) : null)
+      ?? "Signed in, but Tesla didn't list the account's cars. Use Check for cars in Settings to try again.";
     await db.from("tesla_accounts").update({ status: "problem", status_detail: message }).eq("id", accountId);
     return back(req, message);
   }

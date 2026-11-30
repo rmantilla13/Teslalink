@@ -1,5 +1,5 @@
 // Port of Storage/LogStore.swift's interface. Async so it can be backed by Postgres on the server
-// (web/api/_lib/pgStore.ts) or by memory in the browser's demo and in tests (MemoryLogStore).
+// (web/api/_lib/pgStore.ts) or by memory in tests (MemoryLogStore).
 
 import type {
   ChargeSample, ChargeSession, Drive, Geofence, Millis, Position, RecordID, SoftwareUpdate, StateKind, StateRecord, Vehicle,

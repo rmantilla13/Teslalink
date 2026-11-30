@@ -1,11 +1,13 @@
-// Settings on the live site: Tesla accounts, which cars are logged, and what logging costs.
+// Settings' server side: the server's setup, Tesla accounts and which cars are logged, what logging
+// costs, and who's signed in.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, type AccountsResponse, type TeslaRegion } from "../data/api";
+import { api, ApiError, type AccountsResponse, type PartnerRegion, type SetupResponse, type TeslaRegion } from "../data/api";
 import { supabase } from "../data/liveSource";
-import { Button, Empty, Notice, Panel, Segmented, StateChip } from "../ui/components";
+import { Button, Empty, Notice, Panel, Segmented, StateChip, type Tone } from "../ui/components";
 
 const REGIONS: Record<TeslaRegion, string> = { na: "North America, Asia-Pacific", eu: "Europe, Middle East, Africa", cn: "China" };
+const REGION_SHORT: Record<TeslaRegion, string> = { na: "North America", eu: "Europe", cn: "China" };
 
 export function suggestedRegion(): TeslaRegion {
   try {
@@ -16,9 +18,12 @@ export function suggestedRegion(): TeslaRegion {
   } catch { return "na"; }
 }
 
-export function Connection() {
+const cars = (n: number) => (n === 1 ? "1 car" : `${n} cars`);
+
+export function Connection({ email }: { email: string | null }) {
   const [data, setData] = useState<AccountsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [region, setRegion] = useState<TeslaRegion>(suggestedRegion);
   const [busy, setBusy] = useState(false);
   const notice = new URLSearchParams(location.search).get("tesla");
@@ -43,13 +48,30 @@ export function Connection() {
     }
   };
 
+  const checkForCars = async (accountId: string) => {
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    try {
+      const r = await api.refresh(accountId);
+      setInfo(r.added ? `Added ${cars(r.added)}. They're logged from the next minute.` : `No new cars: Tesla lists ${cars(r.cars)} on this account, all logged already.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      void load();
+    }
+  };
+
   return (
     <>
+      <ServerSetup />
       <Panel title="Tesla accounts">
         {notice === "linked" && <Notice tone="charge">Tesla account linked. Its cars are logged from now on.</Notice>}
-        {notice && notice !== "linked" && <Notice tone="taillight">{decodeURIComponent(notice)}</Notice>}
+        {notice && notice !== "linked" && <Notice tone="taillight">{notice}</Notice>}
         {error && <Notice tone="taillight">{error}</Notice>}
-        {!data ? <span className="caption">Loading…</span> : data.accounts.length === 0 ? (
+        {info && <Notice tone="charge">{info}</Notice>}
+        {!data ? (!error && <span className="caption">Loading…</span>) : data.accounts.length === 0 ? (
           <Empty glyph="link" title="No Tesla account linked">Link one to start logging its cars. TeslaLink only reads data; it never unlocks, starts or wakes a car.</Empty>
         ) : (
           <div className="rows" style={{ margin: "0 calc(-1 * var(--space-4))" }}>
@@ -57,7 +79,7 @@ export function Connection() {
               <div key={a.id} className="row" style={{ alignItems: "flex-start" }}>
                 <span className="row__main">
                   <span className="row__title">{a.email ?? a.name ?? "Tesla account"}</span>
-                  <span className="row__sub">{REGIONS[a.region]} · {a.vehicles.length === 1 ? "1 car" : `${a.vehicles.length} cars`}{a.vehicles.length ? `: ${a.vehicles.map((v) => v.displayName).join(", ")}` : ""}</span>
+                  <span className="row__sub">{REGIONS[a.region]} · {cars(a.vehicles.length)}{a.vehicles.length ? `: ${a.vehicles.map((v) => v.displayName).join(", ")}` : ""}</span>
                   {a.statusDetail && <span className="row__sub" style={{ whiteSpace: "normal", color: a.status === "connected" ? undefined : "var(--amber)" }}>{a.statusDetail}</span>}
                   {a.vehicles.map((v) => (
                     <label key={v.vin} className="row__sub" style={{ display: "flex", gap: 8, alignItems: "center", whiteSpace: "normal" }}>
@@ -69,7 +91,9 @@ export function Connection() {
                     </label>
                   ))}
                   <span style={{ display: "flex", gap: "var(--space-2)", marginTop: 6, flexWrap: "wrap" }}>
-                    {a.status !== "connected" && <Button onClick={() => void connect(a.id, a.region)} disabled={busy}>Reconnect</Button>}
+                    {a.status === "needs_reconnect"
+                      ? <Button onClick={() => void connect(a.id, a.region)} disabled={busy}>Reconnect</Button>
+                      : <Button variant="secondary" onClick={() => void checkForCars(a.id)} disabled={busy}>Check for cars</Button>}
                     <Button variant="danger" onClick={async () => {
                       if (!confirm(`Stop logging ${a.email ?? "this account"}'s cars? Their history stays.`)) return;
                       await api.disconnect(a.id).catch((e: Error) => setError(e.message));
@@ -84,15 +108,98 @@ export function Connection() {
         )}
         <div className="stack" style={{ gap: "var(--space-2)", paddingTop: "var(--space-2)" }}>
           <span className="tl-label">Tesla region for a new account</span>
-          <Segmented<TeslaRegion> label="Tesla region" options={["na", "eu", "cn"]} value={region} onChange={setRegion} format={(r) => ({ na: "North America", eu: "Europe", cn: "China" })[r]} />
-          <div><Button onClick={() => void connect()} disabled={busy}>{busy ? "Opening Tesla…" : data?.accounts.length ? "Add Tesla account" : "Connect Tesla account"}</Button></div>
+          <Segmented<TeslaRegion> label="Tesla region" options={["na", "eu", "cn"]} value={region} onChange={setRegion} format={(r) => REGION_SHORT[r]} />
+          <div><Button onClick={() => void connect()} disabled={busy}>{busy ? "Working…" : data?.accounts.length ? "Add Tesla account" : "Connect Tesla account"}</Button></div>
         </div>
       </Panel>
       {data && <Costs data={data} />}
       <Panel title="Signed in">
+        {email && <span>{email}</span>}
         <div><Button variant="secondary" onClick={() => void supabase().auth.signOut()}>Sign out</Button></div>
       </Panel>
     </>
+  );
+}
+
+/** For the owner: which server settings are missing, whether the public key is served, and
+ *  registering the site with Tesla. Hidden from everyone else (the server answers 403). */
+function ServerSetup() {
+  const [setup, setSetup] = useState<SetupResponse | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [region, setRegion] = useState<PartnerRegion>(() => (suggestedRegion() === "eu" ? "eu" : "na"));
+  const [tesla, setTesla] = useState<{ busy: boolean; tone: Tone; message: string | null }>({ busy: false, tone: "charge", message: null });
+
+  useEffect(() => {
+    api.setup().then(setSetup, (e: Error) => {
+      if (e instanceof ApiError && e.status === 403) setHidden(true);
+      else setError(e.message);
+    });
+  }, []);
+  if (hidden) return null;
+
+  const missing = setup?.settings.filter((s) => !s.set || s.problem) ?? [];
+  const keyOk = setup?.publicKey === "ok";
+
+  const askTesla = async (register: boolean) => {
+    setTesla({ busy: true, tone: "charge", message: null });
+    try {
+      const r = await api.partner(region, register);
+      setTesla(r.registered
+        ? { busy: false, tone: "charge", message: `${r.domain} is registered with Tesla in ${REGION_SHORT[region]}.` }
+        : { busy: false, tone: "amber", message: `${r.domain} isn't registered with Tesla in ${REGION_SHORT[region]} yet.` });
+    } catch (e) {
+      setTesla({ busy: false, tone: "taillight", message: (e as Error).message });
+    }
+  };
+
+  return (
+    <Panel title="Server setup">
+      {error && <Notice tone="taillight">{error}</Notice>}
+      {!setup ? (!error && <span className="caption">Checking…</span>) : (
+        <>
+          {missing.length === 0 && keyOk ? <span className="caption">Everything the server needs is in place.</span> : (
+            <>
+              <span className="caption">
+                Add what's missing in Vercel (the project's Settings › Environment Variables), then redeploy: settings take effect from the next deployment.
+              </span>
+              <div className="rows" style={{ margin: "0 calc(-1 * var(--space-4))" }}>
+                {missing.map((s) => (
+                  <div key={s.name} className="row" style={{ alignItems: "flex-start" }}>
+                    <span className="row__main">
+                      <span className="row__title num" style={{ overflowWrap: "anywhere" }}>{s.name}</span>
+                      <span className="row__sub" style={{ whiteSpace: "normal" }}>{s.problem ?? s.what}</span>
+                    </span>
+                    <StateChip state="alert" label={s.set ? "Check" : "Missing"} />
+                  </div>
+                ))}
+                {!keyOk && (
+                  <div className="row" style={{ alignItems: "flex-start" }}>
+                    <span className="row__main">
+                      <span className="row__title">Public key</span>
+                      <span className="row__sub" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                        Tesla downloads it from {setup.origin}{setup.publicKeyPath} when the site registers. It ships with the site; redeploy if it's missing.
+                      </span>
+                    </span>
+                    <StateChip state="alert" label={setup.publicKey === "missing" ? "Missing" : "Unreadable"} />
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+          <div className="stack" style={{ gap: "var(--space-2)", paddingTop: "var(--space-2)" }}>
+            <span className="tl-label">Registered with Tesla</span>
+            <span className="caption">Tesla answers the site's requests in a region only once the site is registered there. Do it once per region, before connecting an account.</span>
+            <Segmented<PartnerRegion> label="Region to register" options={["na", "eu"]} value={region} onChange={setRegion} format={(r) => REGION_SHORT[r]} />
+            <span style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+              <Button onClick={() => void askTesla(true)} disabled={tesla.busy || !keyOk}>{tesla.busy ? "Asking Tesla…" : "Register with Tesla"}</Button>
+              <Button variant="secondary" onClick={() => void askTesla(false)} disabled={tesla.busy}>Check</Button>
+            </span>
+            {tesla.message && <Notice tone={tesla.tone}>{tesla.message}</Notice>}
+          </div>
+        </>
+      )}
+    </Panel>
   );
 }
 

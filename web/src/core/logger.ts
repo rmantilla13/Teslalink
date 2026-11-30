@@ -1,6 +1,6 @@
 // Port of Engine/VehicleLogger.swift: runs the state machine for one car against a data source
 // and writes the log. It's "ticked": call poll() whenever there's a chance to run (a cron run on
-// the server, a timer in the demo); it does the next request if one is due and says when it
+// the server, a loop in the tests); it does the next request if one is due and says when it
 // would like to run again. Its whole memory round-trips through the store, so every cron run can
 // build a fresh logger, restore, poll and save.
 
@@ -11,8 +11,8 @@ import { DEFAULT_SETTINGS, VehicleStateMachine, type LoggerEffect, type LoggerEv
 import type { LogStore } from "./store.js";
 import { summarizeCharge, summarizeDrive } from "./summarizers.js";
 
-/** Anything that can answer "how's the car?": the Fleet API today, Fleet Telemetry or a demo car
- *  tomorrow. Errors carrying code "vehicle_unavailable" mean the car fell asleep or went offline;
+/** Anything that can answer "how's the car?": the Fleet API today, Fleet Telemetry tomorrow, a
+ *  simulated car in the tests. Errors carrying code "vehicle_unavailable" mean the car fell asleep or went offline;
  *  code "rate_limited" may carry retryAfterS. */
 export interface VehicleDataSource {
   /** Connectivity without waking the car. */

@@ -8,6 +8,8 @@ import type { VehicleConfig, VehicleModel } from "../core/models";
 import { photoFor, VEHICLE_PHOTOS } from "./vehiclePhotos";
 
 const cfg = (model: VehicleModel, wheelType?: string): VehicleConfig => ({ model, wheelType, optionCodes: [] });
+/** A made-up VIN with no model letter (4th) or year code (10th) TeslaLink knows. */
+const NO_YEAR = "AAAAAAAAA0A000001";
 
 describe("modelYearFromVIN", () => {
   it("reads position 10 through the letter table", () => {
@@ -18,7 +20,7 @@ describe("modelYearFromVIN", () => {
   });
 
   it("has no year for codes outside 2010–2030 or malformed VINs", () => {
-    expect(modelYearFromVIN("DEMO0000000000001")).toBeNull(); // 0 is never a year code
+    expect(modelYearFromVIN(NO_YEAR)).toBeNull(); // 0 is never a year code
     expect(modelYearFromVIN("5YJ3E1EA781000001")).toBeNull(); // 8: 2008 or 2038
     expect(modelYearFromVIN("5YJ3E1EA7")).toBeNull();
   });
@@ -39,14 +41,14 @@ describe("photoFor", () => {
     expect(photoFor(cfg("modely"), "5YJYGDEE5MF000001")?.key).toBe("model-y-2020"); // 2021
     expect(photoFor(cfg("modely"), "7SAYGDEE5SF000001")?.key).toBe("model-y"); // 2025
     expect(photoFor(cfg("modely", "Crossflow19"), "7SAYGDEE5RF000001")?.key).toBe("model-y");
-    expect(photoFor(cfg("modely", "Gemini19"), "DEMO0000000000001")?.key).toBe("model-y-2020"); // the demo car
-    expect(photoFor(cfg("model3"), "DEMO0000000000001")?.key).toBe("model-3"); // no year, no wheels: the current design
+    expect(photoFor(cfg("modely", "Gemini19"), NO_YEAR)?.key).toBe("model-y-2020"); // the wheels say which
+    expect(photoFor(cfg("model3"), NO_YEAR)?.key).toBe("model-3"); // no year, no wheels: the current design
   });
 
   it("falls back to the VIN's model line, then to no photo", () => {
     expect(photoFor(null, "5YJXCAE2XLF000001")?.key).toBe("model-x");
     expect(photoFor(cfg("unknown"), "5YJSA1E2XNF000001")?.key).toBe("model-s");
-    expect(photoFor(cfg("unknown"), "DEMO0000000000001")).toBeNull();
+    expect(photoFor(cfg("unknown"), NO_YEAR)).toBeNull();
   });
 });
 

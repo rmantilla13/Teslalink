@@ -9,7 +9,6 @@ export * from "./summarizers.js";
 export * from "./stateMachine.js";
 export * from "./store.js";
 export * from "./logger.js";
-export * from "./demo.js";
 export * from "./vehicleImage.js";
 export * from "./fleet/accounts.js";
 export * from "./fleet/auth.js";

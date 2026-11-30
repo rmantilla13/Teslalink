@@ -20,7 +20,7 @@ export const stateColor: Record<CarState, string> = {
   offline: "var(--edge-strong)", online: "var(--steel)",
 };
 
-export function Shell({ demo }: { demo: boolean }) {
+export function Shell() {
   const { pathname } = useLocation();
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]); // each screen opens at its top
   return (
@@ -35,7 +35,6 @@ export function Shell({ demo }: { demo: boolean }) {
           ))}
         </nav>
         <VehicleList />
-        {demo && <div className="sidebar__foot"><span className="tl-label">Demo mode</span><span className="caption">A simulated car with generated history.</span></div>}
       </aside>
       <main className="main"><Outlet /></main>
       <nav className="tabbar" aria-label="Sections">

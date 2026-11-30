@@ -1,6 +1,6 @@
-// What the screens read. Two implementations: the demo source runs the core logic in the browser
-// on generated history (no account needed), the live source reads what the server logged
-// (Supabase, scoped to the signed-in user by row-level security).
+// What the screens read: the live source (liveSource.ts) reads what the server logged, from
+// Supabase, scoped to the signed-in user by row-level security. The interface keeps the screens
+// independent of where the data comes from.
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type {
@@ -29,7 +29,6 @@ export interface RangeQuery {
 }
 
 export interface DataSource {
-  readonly mode: "demo" | "live";
   vehicles(): Promise<Vehicle[]>;
   status(vin: string): Promise<CarStatus>;
   drives(vin: string, q?: RangeQuery): Promise<Drive[]>;

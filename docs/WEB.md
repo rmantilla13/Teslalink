@@ -23,18 +23,20 @@ own logic, ported from the Swift core.
 ## Pieces
 
 - **`web/src/core/`**: the Swift core (`Packages/TeslaLinkCore`) ported to TypeScript: models,
-  state machine, logger with checkpoints, summarizers, analytics, demo data, Fleet API client
-  and auth. Plain TypeScript that runs in Node (the poller) and the browser (demo mode).
+  state machine, logger with checkpoints, summarizers, analytics, Fleet API client and auth, and
+  a simulated car that only the tests use. Plain TypeScript that runs in Node (the poller) and
+  the browser.
 - **`web/src/`**: the site. Screens follow the design canvas (iPad artboard on wide screens,
-  iPhone artboards on narrow ones). Data comes through one `DataSource` interface with two
-  implementations: the demo source (core logic on generated history, in the browser) and the
-  live source (Supabase, scoped by row-level security).
+  iPhone artboards on narrow ones). Data comes through one `DataSource` interface, implemented by
+  the live source: what the server logged, read from Supabase with the signed-in user's session
+  and scoped by row-level security. There's no demo: the site shows real cars only.
 - **`web/supabase/migrations/`**: the schema. Every table has `user_id` and row-level security,
   so the iOS app can later read the same rows with the user's session. Logged data is written
   only by the server (service role). Tesla tokens are encrypted by the app and sit in a table
   with RLS on and no policies, so only the service role can read them.
 - **`web/api/`**: Vercel functions: Tesla sign-in (server-side code exchange with the client
-  secret) and the poller.
+  secret), the poller, checking an account for new cars, and the owner's setup (which settings
+  are missing, and registering the site with Tesla).
 
 ## The poller and what it costs
 
@@ -51,6 +53,11 @@ minute around the clock would cost about $86 a month, so the poller is careful:
   asking an idle car for data so the car can fall asleep, and only checks occasionally while
   it sleeps.
 - Every request is counted per car per day (`api_usage`), so Settings can show the month's cost.
+  A run writes a car's count while it still holds the car's lease, so two runs never update the
+  same row at once.
+- Tesla bills refused requests too, so when Tesla refuses an account for a reason only the owner
+  can fix (sign in again, wrong region, site not registered in the region), its cars are asked
+  again hourly, not every minute, and Settings says what to do.
 
 Rough monthly cost per car at the defaults (to be confirmed once the vehicle endpoint's
 pricing category is known; assumes every call is a billed data request):
@@ -77,14 +84,33 @@ source, so telemetry can feed it later without a rewrite.
 ```bash
 cd web
 npm install
-npm run dev        # the site on http://localhost:5317, with a demo car (no account needed)
-npm test           # core tests (ported from the Swift core) and the photo picker
+npm run dev        # the site on http://localhost:5317
+npm test           # core tests (ported from the Swift core), the photo picker, sign-in links, Tesla registration
 npm run typecheck
 ```
+
+`npm run dev` serves the site only. Signing in works locally when `web/.env.local` has the public
+Supabase settings (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`; both are on Vercel too), but the
+server functions (Settings' accounts and setup, the poller) need `vercel dev`, which runs them
+with the project's Development settings.
 
 TeslaLink keeps to itself so it doesn't collide with the owner's other projects: its own dev
 ports (5317, and 5318 for `npm run preview`; Vite's default 5173 belongs to other projects), its
 own `teslalink.*` browser storage keys, and its own Supabase project.
+
+## Signing in
+
+People sign in to TeslaLink with an email link (Supabase Auth, no passwords). The link opens the
+site signed in, in whichever browser opens it (Supabase's default implicit flow). A link that has
+expired or was already used comes back with an error, which the sign-in form explains.
+
+- Supabase's built-in email sends only to members of the Supabase project's team, and only a few
+  emails an hour. For one owner that's enough, and it also means nobody else can sign in. Anyone
+  else needs custom SMTP (Supabase › Authentication › Emails).
+- The server checks who's signed in with the publishable key, so even before the service key is
+  set, Settings can say what the server is missing.
+- Linking Tesla accounts and the server setup are for the emails in `OWNER_EMAILS` only: every
+  linked car is polled on the owner's Tesla developer account, which bills per request.
 
 ## Car photos
 
@@ -107,79 +133,95 @@ locally with macOS Vision, turned to face left and saved as 1000 px WebP in
 
 ## Setting up the live site (owner)
 
-1. **Supabase**: done on 2026-11-29. TeslaLink has its own project, `teslalink` (ref
-   `zqksvtegntkwmylqzsud`, us-east-2, `https://zqksvtegntkwmylqzsud.supabase.co`, $10 a month),
-   with both migrations in `web/supabase/migrations` applied. Still to do: in Authentication ›
-   URL configuration, set the Site URL to `https://<domain>` and add it to the redirect URLs, or
-   email sign-in won't come back to the site. After you've signed in once, turn off "Allow new
-   users to sign up".
-2. **Vercel**: done on 2026-11-29. TeslaLink has its own project, `teslalink` (in Ricky's
-   Projects), live at https://teslalink.vercel.app. It's deployed from this folder with the CLI
-   (`cd web && vercel deploy --prod`), not from Git yet, and it has no environment variables, so
-   it shows the demo only. The minute-by-minute poller is scheduled, but it answers 401 and does
-   nothing until `CRON_SECRET` is set. Once the web app is committed, `vercel git connect` (root
-   directory `web`) would deploy every push. The domain matters: Tesla's partner registration is
-   tied to it, and moving to another domain later means registering again. If the app gets a new
-   name (step 3), add a matching domain before registering.
+Done already: TeslaLink's own Supabase project, `teslalink` (ref `zqksvtegntkwmylqzsud`,
+us-east-2, `https://zqksvtegntkwmylqzsud.supabase.co`, $10 a month) with both migrations applied,
+and its own Vercel project, `teslalink`, at https://teslalink.vercel.app with the public settings
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (every environment) and `PUBLIC_ORIGIN`
+(Production). Vercel isn't connected to the GitHub repository, so deploys run from this folder
+(`cd web && vercel deploy --prod`); connecting it (`vercel git connect`, root directory `web`)
+would deploy every push. The Tesla key pair exists too: `private-key.pem` at the repository root
+(git-ignored; back it up, since vehicle commands or Fleet Telemetry would need it, and losing it
+means a new pair and registering again) and the public key in
+`web/public/.well-known/appspecific/`, which the site serves for Tesla.
+
+1. **Supabase sign-in.** In Authentication › URL Configuration, set the Site URL to
+   `https://teslalink.vercel.app` and add the redirect URLs `https://teslalink.vercel.app/**` and
+   `http://localhost:5317/**`. Without this, the email link goes to Supabase's default address
+   instead of the site. Sign in with the email that's on the Supabase project's team. After that,
+   you can turn off "Allow new users to sign up".
+2. **Server settings** in Vercel (the project's Settings › Environment Variables, Production),
+   entered by the owner:
+   - `SUPABASE_SERVICE_ROLE_KEY`: Supabase › Project settings › API keys (the `service_role` key,
+     or a secret key).
+   - `OWNER_EMAILS`: your sign-in email (several, comma-separated).
+   - `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET`: random values. From `web/`, these put them straight
+     into Vercel without showing them:
+     `openssl rand -base64 32 | tr -d '\n' | vercel env add TOKEN_ENCRYPTION_KEY production --sensitive`
+     and `openssl rand -hex 32 | tr -d '\n' | vercel env add CRON_SECRET production --sensitive`.
+   - `TESLA_CLIENT_ID`, `TESLA_CLIENT_SECRET`: from step 3.
 3. **Tesla developer app** (developer.tesla.com). First, the name: the Fleet API Agreement
    (§ 7, version of March 21, 2025) doesn't allow "Tesla", a Tesla trademark or a Tesla model
-   name in an application's name, so the app needs a new name before it's registered. The same
-   agreement grants no use of Tesla's branding or images outside plain-text compatibility
-   statements (§§ 7, 14.3, 14.4). That's why the site doesn't use Tesla's configurator renders,
-   which the iOS app still does. Then set the allowed origin to `https://<domain>`, the redirect
-   URI `https://<domain>/api/tesla/callback`, scopes Vehicle Information and Vehicle Location.
-   Generate the key pair with `scripts/register-partner.sh`; the public key is served at
-   `https://<domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`, then register the
-   domain once per region.
-4. **Secrets**, entered by the owner (Vercel dashboard or `vercel env add`):
-   - `TESLA_CLIENT_ID`, `TESLA_CLIENT_SECRET`
-   - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (server) and `VITE_SUPABASE_URL`,
-     `VITE_SUPABASE_ANON_KEY` (built into the site), or the Supabase–Vercel integration
-   - `TOKEN_ENCRYPTION_KEY`: 32 random bytes, base64 (`openssl rand -base64 32`)
-   - `CRON_SECRET`: any long random string; Vercel sends it to the poller
-   - `PUBLIC_ORIGIN`: `https://<domain>`
-   - `OWNER_EMAILS`: the emails allowed to link Tesla accounts. Every linked car is polled on
-     the owner's Tesla developer account, which bills per request, so nobody else may link.
-5. **First deploy** is the first real test of the server: the functions' imports of `src/core`
-   (with `.js` extensions) and their web-standard `GET`/`POST` handlers only prove themselves
-   on Vercel. Then sign in, connect the Tesla account, and watch Settings › logging cost and
-   the Car screen over the next few minutes.
+   name in an application's name, so register it under another name. The same agreement grants
+   no use of Tesla's branding or images outside plain-text compatibility statements (§§ 7, 14.3,
+   14.4), which is why the site doesn't use Tesla's configurator renders (the iOS app still
+   does). Allowed origin `https://teslalink.vercel.app`, redirect URI
+   `https://teslalink.vercel.app/api/tesla/callback`, scopes Vehicle Information and Vehicle
+   Location. The registered domain must match the allowed origin, and Tesla ties registration to
+   it: moving to another domain later means registering again.
+4. **Redeploy** the latest Production deployment (Vercel › Deployments › its menu › Redeploy):
+   settings take effect from the next deployment. Vercel isn't connected to GitHub, so this
+   rebuilds what was last deployed from this folder. Then sign in and open Settings.
+   Server setup lists anything still missing or wrong. Then **Register with Tesla** for your
+   region (once per region; it uses the client secret on the server, so nothing secret is typed
+   anywhere), and **Connect Tesla account**.
+5. **First real test.** After connecting, the account's cars appear in Settings and on the Car
+   screen. Within a few minutes the car's state and battery fill in, the Vercel runtime logs show
+   `/api/cron/poll` polling it, and Settings › Logging cost starts counting requests.
 
-## Status (2026-11-29)
+## Status (2026-11-30)
 
 Done:
 - **Core port**: the whole Swift core in `web/src/core/` (models, state machine, logger with
-  JSON checkpoints, summarizers, analytics, demo data, Fleet API client and auth, account
-  linking). 39 tests, ported from the Swift suite plus web-only ones (a refresh saves the new
-  token before anyone uses it; error statuses map to typed codes; the machine survives a JSON
-  round trip). Deliberate differences from the Swift: parked drain calls a stop's sleep share
-  unknown when no state record covers it; the logger reports expired tokens and wrong regions to
-  its caller instead of retrying forever; tariff prices take an explicit time zone.
+  JSON checkpoints, summarizers, analytics, Fleet API client and auth, account linking). Tests
+  ported from the Swift suite plus web-only ones (a refresh saves the new token before anyone
+  uses it; error statuses map to typed codes; the machine survives a JSON round trip).
+  Deliberate differences from the Swift: parked drain calls a stop's sleep share unknown when no
+  state record covers it; the logger reports expired tokens and wrong regions to its caller
+  instead of retrying forever; tariff prices take an explicit time zone.
 - **Site**: Car, Drives and drive detail (route map coloured by speed, speed / power /
   elevation charts), Charging, charge detail and live charging (power curve, battery with the
   limit line, off-peak bands), Insights (distance, efficiency vs temperature, battery health,
-  parked drain), Settings (units, Night / Daylight / system theme, places with prices and an
-  off-peak window, JSON export). Wide screens follow the iPad artboard, phones the iPhone ones.
-  Checked in a browser in demo mode, both themes, desktop and phone widths.
-- **Demo**: 45 days of generated history plus a car charging at home now, replayed through the
-  real logger in the browser.
+  parked drain), Settings (units, Night / Daylight / system theme, server setup, Tesla accounts
+  with Check for cars, places with prices and an off-peak window, JSON export). Wide screens
+  follow the iPad artboard, phones the iPhone ones.
+- **Sign-in**: the first screen is the email sign-in; expired or used links are explained.
+  Checked in a browser on the local dev server: the sign-in screen at phone and desktop widths,
+  an expired link, and Settings' new panels with sample answers.
 - **Server code**: schema with RLS, Postgres store, Tesla sign-in (connect / callback with the
-  region and same-user checks), accounts, disconnect, per-car pause, settings, and the cron
-  poller with leases, the refresh lock and per-car request counting. `npm run build` passes.
+  region and same-user checks), accounts, Check for cars, disconnect, per-car pause, settings,
+  setup status, registering with Tesla, and the cron poller with leases, the refresh lock,
+  per-car request counting and hourly back-off on account problems. A missing setting comes back
+  as a message that names it. `npm run build` passes.
 - **Supabase**: TeslaLink's own project with the schema and the foreign-key indexes the
   performance advisor asked for.
 - **Car photos** for every current model and both Model 3 and Model Y generations, credited in
   Settings (see Car photos above).
-- **Live demo** at https://teslalink.vercel.app, checked 2026-11-29: the pages, photos, maps and
-  charts load, and the functions answer (401 without a sign-in or the cron secret).
+- **Preview deploy** checked 2026-11-30: pages load, the public key is served at
+  `/.well-known/appspecific/com.tesla.3p.public-key.pem`, and the functions refuse requests
+  without a sign-in or the cron secret. Supabase accepts the publishable key the server checks
+  sign-ins with.
 
 Not done or not verified:
-- The server has **never run** for real: the functions are deployed without secrets, and the
-  Supabase project has the schema but nothing has written to it, so the Postgres store's
-  queries, sign-in and the poller are type-checked only.
+- The server has **never run** against real data: the owner's settings (step 2) aren't in yet,
+  so the Postgres store's queries, the email sign-in round trip, Tesla sign-in, registration and
+  the poller are type-checked and unit-tested only. Step 5 is the first real test.
+- Tesla doesn't document what the registration check returns for an unregistered domain; the
+  site takes a 404 to mean "not registered".
 - Vercel's function build logs harmless TypeScript notes (it can't find the `node` and
   `vite/client` type packages while checking `api/`); the functions build and run anyway.
 - A real Tesla account and car: decoding is tested against the hand-written sample only.
+- China: registering needs a separate developer app at developer.tesla.cn, so Server setup
+  offers North America and Europe only.
 - Street addresses for places that aren't named geofences (the iOS app used Apple's geocoder;
   the server would need a geocoding service, which sends coordinates to a third party).
 - The vehicle endpoint's pricing category (it sets the cost of the sleep checks).

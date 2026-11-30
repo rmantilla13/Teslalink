@@ -57,7 +57,7 @@ export interface VehicleConfig {
 
 /** A normalized, metric view of one vehicle_data response. Everything downstream (state machine,
  *  summarizers, analytics) works on this, never on raw API JSON, so the source can be swapped
- *  (Fleet API polling now, Fleet Telemetry later, demo data in the browser). */
+ *  (Fleet API polling now, Fleet Telemetry later, a simulated car in the tests). */
 export interface VehicleSnapshot {
   vin: string;
   timestamp: Millis;

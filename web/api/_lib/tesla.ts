@@ -6,28 +6,29 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FleetRegion } from "../../src/core/fleet/accounts.js";
 import { refreshTokens, tokenExpired, type AccessTokenProvider, type FleetAppConfig, type OAuthToken } from "../../src/core/fleet/auth.js";
 import { open, seal } from "./crypto.js";
-
-const env = (name: string): string => {
-  const v = process.env[name];
-  if (!v) throw new Error(`${name} is not set`);
-  return v;
-};
+import type { PartnerApp } from "./partner.js";
+import { setting } from "./supabase.js";
 
 /** The site's public origin, e.g. https://teslalink.example (no trailing slash). */
 export function publicOrigin(req?: Request): string {
   const configured = process.env.PUBLIC_ORIGIN?.replace(/\/$/, "");
   if (configured) return configured;
   if (req) return new URL(req.url).origin;
-  throw new Error("PUBLIC_ORIGIN is not set");
+  return setting("PUBLIC_ORIGIN");
 }
 
 export function teslaApp(region: FleetRegion, req?: Request): FleetAppConfig {
   return {
-    clientID: env("TESLA_CLIENT_ID"),
-    clientSecret: env("TESLA_CLIENT_SECRET"),
+    clientID: setting("TESLA_CLIENT_ID"),
+    clientSecret: setting("TESLA_CLIENT_SECRET"),
     redirectURI: `${publicOrigin(req)}/api/tesla/callback`,
     region,
   };
+}
+
+/** The developer app's credentials for partner (machine-to-machine) calls. */
+export function partnerApp(): PartnerApp {
+  return { clientID: setting("TESLA_CLIENT_ID"), clientSecret: setting("TESLA_CLIENT_SECRET") };
 }
 
 interface TokenRow { account_id: string; access_token: string; refresh_token: string; expires_at: string; refresh_lock_until: string | null }
@@ -111,7 +112,9 @@ export class AccountTokens implements AccessTokenProvider {
   }
 }
 
-/** Counts billed Fleet API requests per vehicle and day, flushed to api_usage. */
+/** Counts billed Fleet API requests per vehicle and day, flushed to api_usage. The poller flushes
+ *  a car's count while it still holds the car's lease, so no other run writes that row at the same
+ *  time and reading, adding and writing back can't lose a count. */
 export class UsageCounter {
   private counts = new Map<number, { userId: string; data: number }>();
 
@@ -122,15 +125,19 @@ export class UsageCounter {
     this.counts.set(vehicleId, c);
   }
 
-  async flush(db: SupabaseClient) {
+  /** Writes one car's count (or every car's) and forgets it. */
+  async flush(db: SupabaseClient, vehicleId?: number) {
     const day = new Date().toISOString().slice(0, 10);
-    for (const [vehicleId, c] of this.counts) {
+    for (const [id, c] of [...this.counts]) {
+      if (vehicleId != null && id !== vehicleId) continue;
+      this.counts.delete(id);
       if (c.data === 0) continue;
-      const { data } = await db.from("api_usage").select("data_requests").eq("vehicle_id", vehicleId).eq("day", day).maybeSingle();
+      const { data, error } = await db.from("api_usage").select("data_requests").eq("vehicle_id", id).eq("day", day).maybeSingle();
+      if (error) throw new Error(error.message);
       const prior = (data as { data_requests: number } | null)?.data_requests ?? 0;
-      await db.from("api_usage").upsert({ user_id: c.userId, vehicle_id: vehicleId, day, data_requests: prior + c.data }, { onConflict: "vehicle_id,day" });
+      const { error: saveError } = await db.from("api_usage").upsert({ user_id: c.userId, vehicle_id: id, day, data_requests: prior + c.data }, { onConflict: "vehicle_id,day" });
+      if (saveError) throw new Error(saveError.message);
     }
-    this.counts.clear();
   }
 }
 

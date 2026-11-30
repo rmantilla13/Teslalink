@@ -65,7 +65,7 @@ function newerDesign(line: "model3" | "modely", wheel: string | null | undefined
   if (wheel && NEWER_WHEELS[line].test(wheel)) return true;
   if (wheel && OLDER_WHEELS[line].test(wheel)) return false;
   const year = modelYearFromVIN(vin);
-  return year == null || year >= NEWER_FROM[line]; // no year (the demo car): show the current design
+  return year == null || year >= NEWER_FROM[line]; // no year (an unreadable VIN): show the current design
 }
 
 /** The photo for a car, or null when there's none for its model (the drawn render is used then). */

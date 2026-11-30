@@ -2,11 +2,12 @@
 // TOKEN_ENCRYPTION_KEY, 32 random bytes in base64). A leaked backup or a misconfigured policy
 // then exposes ciphertext, not access to anyone's car.
 
+import { setting } from "./supabase.js";
+
 const VERSION = "v1";
 
 function keyBytes(): Uint8Array {
-  const raw = process.env.TOKEN_ENCRYPTION_KEY;
-  if (!raw) throw new Error("TOKEN_ENCRYPTION_KEY is not set");
+  const raw = setting("TOKEN_ENCRYPTION_KEY");
   const bytes = Uint8Array.from(Buffer.from(raw, "base64"));
   if (bytes.length !== 32) throw new Error("TOKEN_ENCRYPTION_KEY must be 32 bytes, base64-encoded");
   return bytes;

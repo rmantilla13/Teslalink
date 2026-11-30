@@ -6,3 +6,5 @@ node_modules
 .env.*
 !.env.example
 *.pem
+# ...except the public key Tesla downloads from the site (scripts/register-partner.sh).
+!public/.well-known/appspecific/com.tesla.3p.public-key.pem
