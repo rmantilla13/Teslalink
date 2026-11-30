@@ -9,6 +9,7 @@ export type ImageView = "STUD_3QTR" | "STUD_SIDE" | "STUD_FRONT" | "STUD_REAR";
 const PAINT: Record<string, string> = {
   solidblack: "PBSB", obsidianblack: "PMBL", pearlwhite: "PPSW", deepblue: "PPSB", midnightsilver: "PMNG", redmulticoat: "PPMR",
   silvermetallic: "PMSS", stealthgrey: "PN01", ultrared: "PR01", quicksilver: "PN00", midnightcherryred: "PR00", marineblue: "PB02",
+  diamondblack: "PX02",
 };
 
 const WHEELS: [string, string][] = [

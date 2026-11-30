@@ -1,27 +1,44 @@
-// The car on the Car screen: a photo of its model (see vehiclePhotos.ts) standing on a glow that
-// turns green and pulses while charging, blue while the charge port is open. Models without a
-// photo, and photos that fail to load, get the steel side-view render from the design (iPad and
-// Car artboards): flat steel body, dark glasshouse, the light-bar tail lamp and a charge port light.
+// The car on the Car screen: Tesla's configurator render of it in its own paint and wheels, or a
+// photo of its model (see vehiclePhotos.ts), standing on a glow that turns green and pulses while
+// charging, blue while the charge port is open. Anything without an image, and images that fail
+// to load, get the steel side-view render from the design (iPad and Car artboards): flat steel
+// body, dark glasshouse, the light-bar tail lamp and a charge port light.
 
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { VehicleConfig } from "../core/models";
-import { photoFor, photoURL } from "./vehiclePhotos";
+import { builderImage, photoFor, photoURL } from "./vehiclePhotos";
 
 export function VehicleVisual({ vin, config, name, charging, portOpen }: {
   vin: string; config?: VehicleConfig | null; name: string; charging?: boolean; portOpen?: boolean;
 }) {
+  const builder = builderImage(config, vin);
   const photo = photoFor(config, vin);
-  const [failed, setFailed] = useState<string | null>(null);
+  // An image that fails to load is skipped: the render, then the photo, then the drawn car.
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const skip = (src: string) => setFailed((f) => (f.includes(src) ? f : [...f, src]));
   const glow = charging ? "var(--charge)" : portOpen ? "var(--ion)" : "var(--lightbar)";
+  let image: ReactNode;
+  if (builder && !failed.includes(builder.url)) {
+    // Straight from Tesla's image service; no referrer, so Tesla isn't told which page asked. The
+    // frame has the car's own proportions and the render is placed so only the car shows.
+    const { url, crop } = builder;
+    image = (
+      <span className="car-visual__frame" style={{ aspectRatio: String((crop.w * 720) / (crop.h * 405)) }}>
+        <img className="car-visual__builder" src={url} width={720} height={405} referrerPolicy="no-referrer"
+          alt={`${name} in its paint`} decoding="async" onError={() => skip(url)}
+          style={{ width: `${100 / crop.w}%`, left: `${(-100 * crop.x) / crop.w}%`, top: `${(-100 * crop.y) / crop.h}%` }} />
+      </span>
+    );
+  } else if (photo && !failed.includes(photoURL(photo))) {
+    image = <img className="car-visual__photo" src={photoURL(photo)} width={photo.width} height={photo.height}
+      alt={`${name}, ${photo.label}`} decoding="async" onError={() => skip(photoURL(photo))} />;
+  } else {
+    image = <CarRender name={name} paint={config?.exteriorColor} charging={charging} portOpen={portOpen} />;
+  }
   return (
     <div className={`car-visual${charging ? " is-charging" : ""}`} style={{ ["--glow" as string]: glow }}>
       <div className="car-visual__glow" aria-hidden="true" />
-      {photo && failed !== photo.key ? (
-        <img className="car-visual__photo" src={photoURL(photo)} width={photo.width} height={photo.height}
-          alt={`${name}, ${photo.label}`} decoding="async" onError={() => setFailed(photo.key)} />
-      ) : (
-        <CarRender name={name} paint={config?.exteriorColor} charging={charging} portOpen={portOpen} />
-      )}
+      {image}
     </div>
   );
 }

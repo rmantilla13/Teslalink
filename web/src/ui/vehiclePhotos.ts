@@ -1,11 +1,16 @@
-// Photos of each Tesla model for the Car screen, all openly licensed from Wikimedia Commons. The
-// backgrounds were removed locally (macOS Vision's subject lifting), every car faces left, and
-// each is 1000 px wide WebP in public/vehicles. This table is the one record of where each photo
-// came from: Settings › Photo credits renders it, and public/vehicles/CREDITS.md must match it
-// (a test checks). Models or generations without a photo fall back to the drawn render.
+// The images of the car on the Car screen, best first:
+//  1. Tesla's configurator render of the car in its own paint and wheels (the "builder image"),
+//     for the designs the configurator can still draw (builderImageURL below).
+//  2. A photo of its model and generation, openly licensed from Wikimedia Commons. The
+//     backgrounds were removed locally (macOS Vision's subject lifting), every car faces left,
+//     and each is 1000 px wide WebP in public/vehicles. This table is the one record of where each
+//     photo came from: Settings › Photo credits renders it, and public/vehicles/CREDITS.md must
+//     match it (a test checks).
+//  3. The drawn render (CarRender), for anything else and whenever an image fails to load.
 
 import { modelFromVIN, modelYearFromVIN } from "../core/fleet/models";
 import type { VehicleConfig } from "../core/models";
+import { paintCode, wheelCode } from "../core/vehicleImage";
 
 export interface VehiclePhoto {
   /** File name in public/vehicles, without the extension. */
@@ -55,7 +60,7 @@ export const photoURL = (p: VehiclePhoto) => `/vehicles/${p.key}.webp`;
 // come from the Fleet API's vehicle_config.wheel_type (as in the configurator table); the newer
 // ones (Photon, Nova, Warp, Crossflow, Helix) are the wheels' public names and haven't been seen
 // in a real response yet, so the model year still decides when nothing matches.
-const NEWER_WHEELS = { model3: /photon|nova|warp/i, modely: /crossflow|helix/i };
+const NEWER_WHEELS = { model3: /photon|nova|warp/i, modely: /aperture|crossflow|helix/i };
 const OLDER_WHEELS = { model3: /pinwheel|aero|stiletto|sport|uberturbine/i, modely: /gemini|apollo|induction|uberturbine/i };
 // First model year of the current design. Model Y's 2025 also covers some late older-design
 // cars, but most 2025 cars are the new design.
@@ -79,4 +84,61 @@ export function photoFor(config: VehicleConfig | null | undefined, vin: string):
     case "modely": return newerDesign("modely", config?.wheelType, vin) ? VEHICLE_PHOTOS.modely : VEHICLE_PHOTOS.modelyLegacy;
     default: return null;
   }
+}
+
+// MARK: Builder images
+
+export interface BuilderImage {
+  url: string;
+  /** Where the car sits in the 720 × 405 render (fractions of its width and height), so the stage
+   *  can crop the empty margins. */
+  crop: { x: number; y: number; w: number; h: number };
+}
+
+const COMPOSITOR = "https://static-assets.tesla.com/configurator/compositor";
+const MODEL_CODE = { model3: "m3", modely: "my" } as const;
+
+/** The older designs: the wheels the configurator draws, base wheel first. It draws a wheel it
+ *  doesn't know as no wheel at all, so anything else gets the base wheel. */
+const LEGACY_WHEELS = { model3: ["W38B", "W39B", "W32P"], modely: ["WY19B", "WY20P", "WY21P"] };
+const LEGACY_CROP = { x: 0.05, y: 0.22, w: 0.89, h: 0.57 };
+
+/** The current designs, as tesla.com's design studio asks for them (2026-11-30): a trim and an
+ *  interior are required, so these use the standard trim's body and the black interior (barely
+ *  visible from outside). Only the standard 18-inch wheels' codes are known; other wheels get them. */
+const CURRENT = {
+  model3: { trim: "MT367", interior: "IBB8", view: "STUD_FRONT34", wheels: [[/photon/i, "W38C"]] as [RegExp, string][] },
+  modely: { trim: "MTY97", interior: "IBB6", view: "FRONT34", wheels: [[/aperture/i, "WY18P"]] as [RegExp, string][] },
+};
+const CURRENT_CROP = { x: 0.21, y: 0.24, w: 0.59, h: 0.48 };
+
+const compositorURL = (model: "model3" | "modely", options: string[], view: string) =>
+  `${COMPOSITOR}?${new URLSearchParams({
+    context: "design_studio_2", options: options.map((o) => "$" + o).join(","), view, model: MODEL_CODE[model], size: "800", bkba_opt: "1",
+  }).toString()}`;
+
+/** Tesla's configurator render of the car in its own paint (the "builder image"), three-quarter
+ *  view, 720 × 405 with a transparent background, for every Model 3 and Model Y; null for other
+ *  models, and while the car's reported colour (vehicle_config.exterior_color) is missing or
+ *  unknown: a newly linked car reports it with its first full reading, and until then Tesla would
+ *  draw a paint that isn't the car's. Paint and wheels come only from what the car reports, never
+ *  from the vehicle list's option codes, which for a Model 3 or Y are often the same placeholder
+ *  for every car (Solid Black, 19-inch wheels).
+ *  Checked 2026-11-30: the older designs render in their own wheels too; the current ones in the
+ *  standard 18-inch wheels unless TeslaLink knows the code. The configurator draws the Model S as
+ *  the 2012 car and the Model X without wheels, and has no Cybertruck, so those keep their photo. */
+export function builderImage(config: VehicleConfig | null | undefined, vin: string): BuilderImage | null {
+  const model = config && config.model !== "unknown" ? config.model : modelFromVIN(vin);
+  if (model !== "model3" && model !== "modely") return null;
+  const paint = paintCode(config?.exteriorColor);
+  if (!paint) return null;
+  const wheelName = config?.wheelType ?? "";
+  if (newerDesign(model, wheelName, vin)) {
+    const c = CURRENT[model];
+    const wheel = c.wheels.find(([name]) => name.test(wheelName))?.[1] ?? c.wheels[0][1];
+    return { url: compositorURL(model, [c.trim, paint, wheel, c.interior], c.view), crop: CURRENT_CROP };
+  }
+  const known = wheelCode(wheelName);
+  const wheel = known && LEGACY_WHEELS[model].includes(known) ? known : LEGACY_WHEELS[model][0];
+  return { url: compositorURL(model, [paint, wheel], "STUD_3QTR"), crop: LEGACY_CROP };
 }

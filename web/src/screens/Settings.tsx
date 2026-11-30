@@ -68,15 +68,18 @@ function DataPanel() {
   );
 }
 
-/** Credits for the car photos (vehiclePhotos.ts). The Model X photo is CC BY-SA 4.0, which needs
- *  its author, source, licence and changes shown; the CC0 ones are credited anyway. */
+/** Where the car images come from (vehiclePhotos.ts), with credits for the photos. The Model X photo
+ *  is CC BY-SA 4.0, which needs its author, source, licence and changes shown; the CC0 ones are
+ *  credited anyway. */
 function PhotoCredits() {
   const link = (href: string, text: string) => <a href={href} target="_blank" rel="noreferrer">{text}</a>;
   return (
-    <Panel title="Photo credits" lightbar={false}>
+    <Panel title="Car images" lightbar={false}>
       <span className="caption">
-        Car photos from Wikimedia Commons, with their backgrounds removed and scaled down. Tesla and its model names are trademarks
-        of Tesla, Inc.; TeslaLink isn't affiliated with Tesla.
+        A Model 3 or Model Y is shown in its own paint by Tesla's configurator, in its own wheels when TeslaLink knows them. Other cars,
+        which the configurator can't draw, and any car until it has reported its paint, get a photo of their model from Wikimedia
+        Commons, with the background removed and scaled down. Tesla and its model names are trademarks of Tesla, Inc.; TeslaLink isn't
+        affiliated with Tesla.
       </span>
       <ul className="credits">
         {Object.values(VEHICLE_PHOTOS).map((p) => (

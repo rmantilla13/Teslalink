@@ -1,0 +1,10 @@
+# TeslaLink's Supabase project settings that live outside the migrations. Only what's declared
+# here is applied; everything else stays as it is on the project. Apply from web/ with:
+#   supabase config push --workdir . --project-ref zqksvtegntkwmylqzsud
+# (`supabase config diff` with the same flags previews it.) Applied 2026-11-30.
+
+# Where Supabase's email sign-in links may send people back to. Without these, links went to
+# Supabase's default Site URL (http://localhost:3000).
+[auth]
+site_url = "https://teslalink.vercel.app"
+additional_redirect_urls = ["https://teslalink.vercel.app/**", "http://localhost:5317/**"]

@@ -2,3 +2,7 @@
 .env*
 # The template is committed; the real values stay local.
 !.env.example
+
+# Supabase CLI working files
+supabase/.temp/
+supabase/.branches/

@@ -112,24 +112,47 @@ expired or was already used comes back with an error, which the sign-in form exp
 - Linking Tesla accounts and the server setup are for the emails in `OWNER_EMAILS` only: every
   linked car is polled on the owner's Tesla developer account, which bills per request.
 
-## Car photos
+## Car images
 
-The Car screen shows a photo of the car's model: Model S, Model 3 (2017–2023 and 2024 on),
-Model X, Model Y (2020–2024 and 2025 on) and Cybertruck. Anything else (an unrecognised model,
-or a photo that fails to load) gets the drawn steel render from the design. The photos are
-openly licensed from Wikimedia Commons (six CC0, the Model X CC BY-SA 4.0). They were cut out
-locally with macOS Vision, turned to face left and saved as 1000 px WebP in
-`web/public/vehicles/`, 45–80 KB each.
+The Car screen shows, best first:
 
-- `web/src/ui/vehiclePhotos.ts` is the record of each photo's source, author, licence and
-  changes. Settings › Photo credits shows it, which is the attribution the Model X's licence
-  asks for. `web/public/vehicles/CREDITS.md` repeats it, and a test fails if the two disagree or
-  a file's size doesn't match.
+1. **Tesla's configurator render** of the car in its own paint (the "builder image", as in the
+   iOS app), for every Model 3 and Model Y once the car has reported its colour. Paint and wheels
+   come only from what the car reports (`vehicle_config.exterior_color`, `wheel_type`), never from
+   the vehicle list's option codes, which for a Model 3 or Y are often the same placeholder for
+   every car (Solid Black, 19-inch wheels). The browser loads
+   it straight from Tesla (`static-assets.tesla.com/configurator/compositor`, front three-quarter
+   view, 720 × 405, transparent, 130–370 KB) without a referrer, and the stage crops it to where
+   the car sits. Checked 2026-11-30 against the requests tesla.com's design studio makes:
+   - The older designs (Model 3 2017–2023, Model Y 2020–2024) take the paint and wheel codes,
+     view `STUD_3QTR`, and render in the car's own wheels. A wheel the configurator doesn't know
+     is drawn as no wheel, so unrecognised wheels get the base wheel.
+   - The current designs need a trim and an interior code as well (`$MT367` … `$IBB8`, view
+     `STUD_FRONT34` for the Model 3; `$MTY97` … `$IBB6`, view `FRONT34` for the Model Y). The site
+     uses the standard trim's body and the standard 18-inch wheels (`W38C`, `WY18P`); the other
+     wheels' codes aren't known yet, so a car on 19- or 20-inch wheels shows the 18s. Without the
+     interior code, or with only the older codes, the configurator refuses (412) or draws the old
+     body.
+   - The Model S comes out as the 2012 car and the Model X without wheels, and there's no
+     Cybertruck, so those keep their photo.
+   Using Tesla's renders was the owner's call on 2026-11-30: the Fleet API Agreement grants no
+   licence to Tesla's images (§§ 7, 14.3), see Setting up below.
+2. **A photo of the model and generation**: Model S, Model 3 (2017–2023 and 2024 on), Model X,
+   Model Y (2020–2024 and 2025 on) and Cybertruck, openly licensed from Wikimedia Commons (six
+   CC0, the Model X CC BY-SA 4.0). They were cut out locally with macOS Vision, turned to face
+   left and saved as 1000 px WebP in `web/public/vehicles/`, 45–80 KB each. They show the model,
+   not the car's own paint.
+3. **The drawn steel render** from the design, for anything else and whenever an image fails to
+   load.
+
+- `web/src/ui/vehiclePhotos.ts` picks the image and is the record of each photo's source,
+  author, licence and changes. Settings › Car images shows it, which is the attribution the
+  Model X's licence asks for. `web/public/vehicles/CREDITS.md` repeats it, and a test fails if the
+  two disagree or a file's size doesn't match.
 - The model comes from `vehicle_config.car_type`, or the VIN's 4th character. The generation
   comes from the wheel name when it's recognised, otherwise the model year (VIN position 10).
   The newer wheel names (Photon, Nova, Crossflow, Helix) haven't been seen in a real API response
   yet.
-- The photos show the model, not the car's own paint.
 
 ## Setting up the live site (owner)
 
@@ -142,13 +165,15 @@ and its own Vercel project, `teslalink`, at https://teslalink.vercel.app with th
 would deploy every push. The Tesla key pair exists too: `private-key.pem` at the repository root
 (git-ignored; back it up, since vehicle commands or Fleet Telemetry would need it, and losing it
 means a new pair and registering again) and the public key in
-`web/public/.well-known/appspecific/`, which the site serves for Tesla.
+`web/public/.well-known/appspecific/`, which the site serves for Tesla. Supabase's sign-in
+addresses are set too (2026-11-30, from `web/supabase/config.toml` with `supabase config push`):
+the Site URL `https://teslalink.vercel.app` and the redirect URLs
+`https://teslalink.vercel.app/**` and `http://localhost:5317/**`. Before that, email links went to
+Supabase's default Site URL, `http://localhost:3000`.
 
-1. **Supabase sign-in.** In Authentication › URL Configuration, set the Site URL to
-   `https://teslalink.vercel.app` and add the redirect URLs `https://teslalink.vercel.app/**` and
-   `http://localhost:5317/**`. Without this, the email link goes to Supabase's default address
-   instead of the site. Sign in with the email that's on the Supabase project's team. After that,
-   you can turn off "Allow new users to sign up".
+1. **Sign in** with the email that's on the Supabase project's team (the built-in email only
+   sends there). After that, you can turn off "Allow new users to sign up" (Supabase ›
+   Authentication › Sign In / Providers).
 2. **Server settings** in Vercel (the project's Settings › Environment Variables, Production),
    entered by the owner:
    - `SUPABASE_SERVICE_ROLE_KEY`: Supabase › Project settings › API keys (the `service_role` key,
@@ -163,8 +188,8 @@ means a new pair and registering again) and the public key in
    (§ 7, version of March 21, 2025) doesn't allow "Tesla", a Tesla trademark or a Tesla model
    name in an application's name, so register it under another name. The same agreement grants
    no use of Tesla's branding or images outside plain-text compatibility statements (§§ 7, 14.3,
-   14.4), which is why the site doesn't use Tesla's configurator renders (the iOS app still
-   does). Allowed origin `https://teslalink.vercel.app`, redirect URI
+   14.4); the owner chose to show Tesla's configurator renders anyway (2026-11-30), as the iOS
+   app does. Allowed origin `https://teslalink.vercel.app`, redirect URI
    `https://teslalink.vercel.app/api/tesla/callback`, scopes Vehicle Information and Vehicle
    Location. The registered domain must match the allowed origin, and Tesla ties registration to
    it: moving to another domain later means registering again.
@@ -204,8 +229,13 @@ Done:
   as a message that names it. `npm run build` passes.
 - **Supabase**: TeslaLink's own project with the schema and the foreign-key indexes the
   performance advisor asked for.
-- **Car photos** for every current model and both Model 3 and Model Y generations, credited in
-  Settings (see Car photos above).
+- **Car images**: Tesla's configurator render in the car's own paint for every Model 3 and
+  Model Y (and its own wheels on the older designs), photos for the other models and for a car
+  that hasn't reported its paint yet, credited in Settings (see Car images above). Every render
+  URL the site builds for the sample cars loads; checked in a browser at desktop and phone widths
+  with sample cars, not yet with a real car's data.
+- **Sign-in addresses** in Supabase (2026-11-30): an expired or invalid link now comes back to
+  the site, which explains it, instead of to `localhost`.
 - **Preview deploy** checked 2026-11-30: pages load, the public key is served at
   `/.well-known/appspecific/com.tesla.3p.public-key.pem`, and the functions refuse requests
   without a sign-in or the cron secret. Supabase accepts the publishable key the server checks
