@@ -199,6 +199,15 @@ The Car screen shows, best first:
 
 ## Setting up the live site (owner)
 
+**The site moved to https://fzero.app on 2026-12-01** (the owner's domain, registered at Dynadot
+with A records pointing at Vercel; `www.fzero.app` redirects to it, and `teslalink.vercel.app`
+still serves the same site). `PUBLIC_ORIGIN` is `https://fzero.app`, Supabase's Site URL is
+`https://fzero.app` with `https://fzero.app/**`, the old address, `http://localhost:5317/**` and the
+iOS app's `teslalink://auth/callback` as redirect URLs, and the Tesla developer app lists
+`https://fzero.app` as an allowed origin and `https://fzero.app/api/tesla/callback` as a redirect
+URI. After the move the owner registers fzero.app with Tesla (Settings › Server setup) and pairs
+TeslaLink's key with `https://tesla.com/_ak/fzero.app`. The history below names the old address.
+
 Done already: TeslaLink's own Supabase project, `teslalink` (ref `zqksvtegntkwmylqzsud`,
 us-east-2, `https://zqksvtegntkwmylqzsud.supabase.co`, $10 a month) with both migrations applied,
 and its own Vercel project, `teslalink`, at https://teslalink.vercel.app with the public settings
@@ -248,7 +257,7 @@ Supabase's default Site URL, `http://localhost:3000`.
 
 ## Car controls
 
-The Car screen has a **Controls** panel for the site's owner: lock and unlock, Sentry, flash the
+The Car screen has a **Controls** panel for the site's owner (one tap sends a command): lock and unlock, Sentry, flash the
 lights, honk, climate on and off with a cabin temperature, vent and close the windows, start and
 stop charging, the charge limit, the charge port, the frunk and the rear trunk. Remote start isn't
 there and won't be. Most cars today accept only commands signed with the app's private key, sent
@@ -262,7 +271,7 @@ What the owner does first (the site helps with each):
    It must be this key: its public half is the one registered with Tesla.
 3. Settings › Tesla accounts › **Grant control access**: signs in to Tesla again, asking for the
    command scopes. "Car controls: access granted" shows when it worked.
-4. Add TeslaLink's key to each car: open `https://tesla.com/_ak/teslalink.vercel.app` on the phone
+4. Add TeslaLink's key to each car: open `https://tesla.com/_ak/fzero.app` on the phone
    and approve it in the Tesla app. **Check keys** shows which cars have it, and the panel's
    **Check connection** asks the car itself (a handshake; nothing changes on the car).
 
@@ -278,9 +287,10 @@ How it works:
   secret: the shared key is derived again for each command. The anti-replay counter is written
   before each message goes out, under a per-car command lock (separate from the poller's lease, so
   a car being logged mid-drive still takes commands; it expires on its own).
-- **Safety.** Owner only (OWNER_EMAILS must be set), own cars only. Unlocking, opening the frunk
-  or trunk, turning Sentry off and venting the windows ask first, and the server refuses them
-  without that confirmation. A sleeping car is never woken by a command: the panel says so and
+- **Safety.** Owner only (OWNER_EMAILS must be set), own cars only. Buttons send straight away
+  (no confirmation dialog, the owner's choice on 2026-12-01); for unlocking, opening the frunk or
+  trunk, turning Sentry off and venting the windows the request must still carry `confirmed: true`,
+  which the site sends, so no other caller sends those by accident. A sleeping car is never woken by a command: the panel says so and
   Wake (which asks about its cost) is there. A message is retried (at most three times, each a new
   message) only when the car turned it away before acting on it (busy, or out of step with its
   session) or the connection never opened; after a server error, a timeout (Tesla's server or a part

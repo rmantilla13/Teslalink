@@ -8,7 +8,7 @@
 //
 // Only the site's owner, only their own cars. One command at a time per car, under its command
 // lock. Unlocking, opening the frunk or trunk, Sentry off and venting the windows need
-// `confirmed: true` (the site asks first). A sleeping car is never woken here: the answer says so
+// `confirmed: true` in the request (the site sends it; it no longer shows a dialog). A sleeping car is never woken here: the answer says so
 // and the site offers Wake. Every attempt is recorded in vehicle_commands, refused ones included,
 // and every request Tesla bills is counted in api_usage.command_requests.
 

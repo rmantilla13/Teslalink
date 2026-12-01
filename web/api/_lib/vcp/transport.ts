@@ -52,7 +52,7 @@ export interface FleetTransportOptions {
 /** Go `MaxResponseLength`: a longer body is refused (and may have succeeded). */
 export const MAX_RESPONSE_BYTES = 100_000;
 const POST_TIMEOUT_MS = 10_000;
-const USER_AGENT = "TeslaLink/0.1 (signed commands; +https://teslalink.vercel.app)";
+const USER_AGENT = "TeslaLink/0.1 (signed commands; +https://fzero.app)";
 /** Hosts a 421 may send us to. Go accepts any valid domain; TeslaLink only follows Tesla's own,
  *  since the access token goes with the request. ".tesla.cn" is included because the China
  *  region's own Fleet API host (FLEET_API_BASE.cn) is there. */

@@ -1,8 +1,10 @@
 // The owner's car controls on the Car screen: each button sends one signed command through the
 // server (api/vehicles/command.ts), which checks it's the owner and their car, asks Tesla, and
-// records it. The list of commands, what each needs and which ask first come from the server, so
-// the two can't disagree. Unlocking, opening the frunk or trunk, turning Sentry off and venting the
-// windows ask for confirmation here and are refused by the server without it.
+// records it. The list of commands and what each needs come from the server, so the two can't
+// disagree. Buttons send straight away, without a confirmation dialog (the owner's choice,
+// 2026-12-01); for unlocking, the frunk and trunk, Sentry off and venting the windows the request
+// still carries an explicit `confirmed` flag, which the server requires so nothing sends those by
+// accident.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { VehicleSnapshot } from "../core/models";
@@ -85,7 +87,6 @@ export function Controls({ vin, name, snap, logging, asleep, f, onDone }: {
   };
 
   const send = (c: ControlCommand, params: { celsius?: number; percent?: number } = {}) => {
-    if (c.confirm && !confirm(c.confirm)) return;
     void run(c.label, true, () => api.command(vin, c.name, { ...params, confirmed: c.confirm ? true : undefined }));
   };
 

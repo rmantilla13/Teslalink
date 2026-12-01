@@ -15,7 +15,7 @@ const SETTINGS: { name: string; what: string; check?: (v: string) => string | nu
   { name: "TESLA_CLIENT_ID", what: "Your app's client ID from developer.tesla.com." },
   { name: "TESLA_CLIENT_SECRET", what: "Your app's client secret from developer.tesla.com." },
   { name: "TESLA_PRIVATE_KEY", what: "Signs car commands (Controls on the Car screen). The private half of the public key this site serves, in PEM form; only needed for controls." },
-  { name: "PUBLIC_ORIGIN", what: "This site's address (https://…, no trailing slash), which Tesla knows it by.", check: (v) => (/^https:\/\/[^/]+$/.test(v.replace(/\/$/, "")) ? null : "It must be https:// and the host only, like https://teslalink.vercel.app.") },
+  { name: "PUBLIC_ORIGIN", what: "This site's address (https://…, no trailing slash), which Tesla knows it by.", check: (v) => (/^https:\/\/[^/]+$/.test(v.replace(/\/$/, "")) ? null : "It must be https:// and the host only, like https://fzero.app.") },
 ];
 
 export async function GET(req: Request): Promise<Response> {

@@ -6,5 +6,5 @@
 # Where Supabase's email sign-in links may send people back to. Without these, links went to
 # Supabase's default Site URL (http://localhost:3000).
 [auth]
-site_url = "https://teslalink.vercel.app"
-additional_redirect_urls = ["https://teslalink.vercel.app/**", "http://localhost:5317/**"]
+site_url = "https://fzero.app"
+additional_redirect_urls = ["https://fzero.app/**", "https://teslalink.vercel.app/**", "http://localhost:5317/**", "teslalink://auth/callback"]
