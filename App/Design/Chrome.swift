@@ -67,6 +67,25 @@ extension View {
         toolbar(.hidden, for: .navigationBar)
             .background(SwipeBackEnabler().frame(width: 0, height: 0).accessibilityHidden(true))
             .background(TL.Palette.ground.ignoresSafeArea())
+            .modifier(InnerEdgesFix())
+    }
+}
+
+extension EnvironmentValues {
+    /// The edges of a navigation stack that sit against more of the app rather than the screen's
+    /// edge: the open Duo's hinge, the side rail. Empty elsewhere.
+    @Entry var innerEdges: Edge.Set = []
+}
+
+/// UIKit gives a navigation stack's screens the window's safe-area insets by the window's
+/// measure, whatever sits between: in the open Duo's left pane, the 84 pt system column on the
+/// far side of the screen, which left a dead strip along the hinge. A screen ignores the inset on
+/// its stack's inner edges (`innerEdges`); everywhere else this does nothing.
+struct InnerEdgesFix: ViewModifier {
+    @Environment(\.innerEdges) private var innerEdges
+
+    func body(content: Content) -> some View {
+        content.ignoresSafeArea(.container, edges: innerEdges)
     }
 }
 
@@ -195,6 +214,81 @@ struct TLTabBar: View {
         // Opaque, and extended under the home indicator. (The design's 94% let scrolled
         // content read through clearly once iOS composited it.)
         .background(TL.Palette.ground, ignoresSafeAreaEdges: .bottom)
+    }
+}
+
+/// Where the phone layout's menu sits (`RootView` picks it from the screen's width and insets).
+enum MenuPlacement: Equatable {
+    /// `TLTabBar` along the bottom: narrow screens (an iPhone upright, the Duo's outer screen).
+    case tabBar
+    /// `TLSideRail` down the column the system keeps for the clock and Wi-Fi, on this edge (the
+    /// open Duo's), in the free height below them.
+    case systemColumn(HorizontalEdge)
+    /// `TLSideRail` in a column of its own along the leading edge: wide screens without a
+    /// system column (the open Duo in portrait, a phone on its side).
+    case leadingRail
+}
+
+/// The menu down the side of a wide screen: the tab bar's five sections stacked and centred in
+/// the free height, the selected one in ion on `surface-1` with a glowing bar. The hairline and
+/// the bar face the content.
+struct TLSideRail: View {
+    @Binding var selection: AppSection
+    /// The screen edge it sits on.
+    let edge: HorizontalEdge
+    /// In the Duo's system column: clears the clock and Wi-Fi at its top (about 100 pt) and the
+    /// home indicator, and is laid out ignoring the safe area. Otherwise a column of its own
+    /// inside the safe area, its ground running on under the bars.
+    let inSystemColumn: Bool
+
+    /// A column of its own: about the width of the Duo's system column.
+    static let width: CGFloat = 80
+
+    var body: some View {
+        let inner: Alignment = edge == .trailing ? .leading : .trailing
+        VStack(spacing: TL.Space.s2) {
+            ForEach(AppSection.allCases) { section in
+                let on = section == selection
+                Button { selection = section } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 19, weight: .semibold))
+                            .frame(height: 24)
+                        Text(section.title)
+                            .font(TL.Typeface.sans(10, .semibold))
+                            .tracking(0.4)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(on ? TL.Palette.ion : TL.Palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .background(on ? TL.Palette.surface1 : Color.clear)
+                    .overlay(alignment: inner) {
+                        if on {
+                            Rectangle().fill(TL.Palette.ion)
+                                .frame(width: 2)
+                                .padding(.vertical, 12)
+                                .tlGlow(radius: 6)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(section.title)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .padding(.top, inSystemColumn ? 112 : TL.Space.s2)
+        .padding(.bottom, inSystemColumn ? 34 : TL.Space.s2)
+        .frame(width: inSystemColumn ? nil : Self.width)
+        .background(alignment: inner) {
+            Rectangle().fill(TL.Palette.edge).frame(width: 1).ignoresSafeArea()
+        }
+        // Opaque, and on under the status bar, home indicator and (on its side) the phone's
+        // sensor housing, like the tab bar under the home indicator.
+        .background(TL.Palette.ground, ignoresSafeAreaEdges: .all)
     }
 }
 

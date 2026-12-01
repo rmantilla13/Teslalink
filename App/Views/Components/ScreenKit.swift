@@ -123,14 +123,19 @@ struct ReadoutGrid<Content: View>: View {
     }
 }
 
-/// Period totals in a grid: two across on a phone, four when there's room.
+/// Period totals in a grid: two across on a phone, four when there's room, never three (the
+/// four tiles would leave one alone on a row, as beside the open Duo's side rail).
 struct TileGrid<Content: View>: View {
     @ViewBuilder var content: Content
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: TL.Space.s3, alignment: .top)], spacing: TL.Space.s3) {
+        let four = width >= 4 * 150 + 3 * TL.Space.s3
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: TL.Space.s3, alignment: .top), count: four ? 4 : 2),
+                  spacing: TL.Space.s3) {
             content
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
 

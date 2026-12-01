@@ -39,15 +39,17 @@ struct RootView: View {
         }
     }
 
-    /// Where the open Duo's menu goes: the side column the system keeps for the clock and
-    /// Wi-Fi (on the right, or the left with the Duo turned round) is free below them. nil keeps
-    /// the bottom tab bar: no panes, or no column wide enough.
-    private var railEdge: HorizontalEdge? {
-        guard duoPanes else { return nil }
+    /// Where the menu goes. The bottom bar only where the screen is narrow: an iPhone held
+    /// upright, the Duo's outer screen. With room to spare (the Duo open, either way up; a phone
+    /// on its side) it goes down the side: in the column the system keeps for the clock and
+    /// Wi-Fi where there is one (the Duo's, on the right, or the left with it turned round), free
+    /// below them, or else in a rail of its own along the leading edge.
+    private var menu: MenuPlacement {
+        guard geometry.size.width >= 600 else { return .tabBar }
         let i = geometry.insets
-        if i.trailing >= 60, i.trailing >= i.leading { return .trailing }
-        if i.leading >= 60 { return .leading }
-        return nil
+        if i.trailing >= 60, i.trailing >= i.leading { return .systemColumn(.trailing) }
+        if i.leading >= 60 { return .systemColumn(.leading) }
+        return .leadingRail
     }
 
     /// The iPad layout. Never on a device with a hinge: while the Duo unfolds, its width turns
@@ -81,18 +83,19 @@ struct RootView: View {
             } else {
                 // PhoneRoot keeps its place when the Duo folds or unfolds, so the selected tab
                 // and any pushed screen survive the change.
+                let menu = menu
                 HStack(spacing: 0) {
-                    PhoneRoot(tab: $tab, showsTabBar: railEdge == nil)
+                    PhoneRoot(tab: $tab, menu: menu, hingeEdge: duoPanes ? .trailing : [])
                         .frame(width: duoPanes ? geometry.hingeX : nil)
                     if duoPanes {
                         Rectangle().fill(TL.Palette.edge).frame(width: 1).ignoresSafeArea()
-                        CompanionPane(tab: $tab).frame(maxWidth: .infinity)
+                        CompanionPane(tab: $tab, hingeEdge: .leading).frame(maxWidth: .infinity)
                     }
                 }
                 .overlay {
-                    if let edge = railEdge {
+                    if case .systemColumn(let edge) = menu {
                         let column = edge == .trailing ? geometry.insets.trailing : geometry.insets.leading
-                        DuoRail(selection: $tab, edge: edge)
+                        TLSideRail(selection: $tab, edge: edge, inSystemColumn: true)
                             .frame(width: column)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .trailing ? .trailing : .leading)
                             .ignoresSafeArea()
@@ -125,30 +128,39 @@ struct RootView: View {
     }
 }
 
-/// Compact width (iPhone, the Duo's outer screen): one navigation stack per section under the
-/// flat steel tab bar. A section's stack is created on first visit and kept, so each tab keeps
-/// its place (scroll position, pushed drive) like a system tab bar would.
+/// The phone layout, also the open Duo's left pane: one navigation stack per section, with the
+/// menu below (the flat steel tab bar) or beside it (`MenuPlacement`). A section's stack is
+/// created on first visit and kept, so each section keeps its place (scroll position, pushed
+/// drive) like a system tab bar would.
 struct PhoneRoot: View {
     @Binding var tab: AppSection
-    /// False on the open Duo, where the menu sits in the side column instead. The inset stays
-    /// in place either way, so folding never rebuilds the stacks (and their pushed screens).
-    var showsTabBar = true
+    var menu: MenuPlacement = .tabBar
+    /// The edge facing the open Duo's hinge, in the left pane (`InnerEdgesFix`).
+    var hingeEdge: Edge.Set = []
     @State private var visited: Set<AppSection> = []
 
     var body: some View {
-        ZStack {
-            ForEach(AppSection.allCases) { section in
-                if visited.contains(section) || section == tab {
-                    NavigationStack { section.rootView }
-                        .opacity(section == tab ? 1 : 0)
-                        .allowsHitTesting(section == tab)
-                        .accessibilityHidden(section != tab)
-                        .environment(\.tabIsActive, section == tab)
+        // The rail sits beside the stacks rather than in a safe-area inset: the stacks' screens
+        // (UIKit underneath) don't see SwiftUI's insets. Either way round, the stacks keep their
+        // place in the tree, so folding, unfolding or turning the phone never rebuilds them (and
+        // their pushed screens).
+        HStack(spacing: 0) {
+            if menu == .leadingRail { TLSideRail(selection: $tab, edge: .leading, inSystemColumn: false) }
+            ZStack {
+                ForEach(AppSection.allCases) { section in
+                    if visited.contains(section) || section == tab {
+                        NavigationStack { section.rootView }
+                            .opacity(section == tab ? 1 : 0)
+                            .allowsHitTesting(section == tab)
+                            .accessibilityHidden(section != tab)
+                            .environment(\.tabIsActive, section == tab)
+                    }
                 }
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsTabBar { TLTabBar(selection: $tab) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if menu == .tabBar { TLTabBar(selection: $tab) }
+            }
+            .environment(\.innerEdges, hingeEdge.union(menu == .leadingRail ? .leading : []))
         }
         .onChange(of: tab, initial: true) { _, t in visited.insert(t) }
     }

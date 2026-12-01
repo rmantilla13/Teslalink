@@ -3,10 +3,10 @@ import TeslaLinkCore
 import UIKit
 
 // The iPhone Duo open: the inner screen is about 951 × 669 pt in landscape, with the hinge
-// down its middle. TeslaLink splits there. The left half is the phone app (sections and the
-// tab bar, as on the outer screen); the right half is a companion for the current section:
-// the drive or charge picked on the left, live charging. Closed, the outer screen gets the
-// phone layout unchanged.
+// down its middle. TeslaLink splits there. The left half is the phone app (the sections'
+// stacks, as on the outer screen, with the menu down the system column on the right); the
+// right half is a companion for the current section: the drive or charge picked on the left,
+// live charging. Closed, the outer screen gets the phone layout with its bottom bar.
 
 /// Whether the device has a hinge, and whether it's open.
 enum HingeState: Equatable {
@@ -108,6 +108,8 @@ extension EnvironmentValues {
 /// The right half of the open Duo: a companion for the section on the left.
 struct CompanionPane: View {
     @Binding var tab: AppSection
+    /// The edge facing the hinge (`InnerEdgesFix`).
+    var hingeEdge: Edge.Set = []
     @Environment(AppModel.self) private var model
     @Environment(\.paneSelection) private var pane
 
@@ -147,6 +149,7 @@ struct CompanionPane: View {
                 NavigationStack { GeofencesView(inPane: true) }
             }
         }
+        .environment(\.innerEdges, hingeEdge)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(TL.Palette.ground.ignoresSafeArea())
         // Another car picked: start the pane afresh (the period stays). The lists on the left
@@ -199,56 +202,6 @@ struct CarCompanion: View {
     private func open(_ drive: Drive) {
         pane?.drive = drive
         tab = .drives
-    }
-}
-
-/// The open Duo's menu, down the side column the system keeps for the clock and Wi-Fi. The
-/// sections sit centred in the free height below them, lit like the tab bar's. The hairline
-/// and the selection bar face the content.
-struct DuoRail: View {
-    @Binding var selection: AppSection
-    let edge: HorizontalEdge
-    /// Clears the clock and Wi-Fi at the top of the column (about 100 pt on the Duo).
-    var statusHeight: CGFloat = 112
-
-    var body: some View {
-        let inner: Alignment = edge == .trailing ? .leading : .trailing
-        VStack(spacing: TL.Space.s2) {
-            ForEach(AppSection.allCases) { section in
-                let on = section == selection
-                Button { selection = section } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: section.symbol)
-                            .font(.system(size: 19, weight: .semibold))
-                            .frame(height: 24)
-                        Text(section.title)
-                            .font(TL.Typeface.sans(10, .semibold))
-                            .tracking(0.4)
-                    }
-                    .foregroundStyle(on ? TL.Palette.ion : TL.Palette.inkMuted)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 58)
-                    .background(on ? TL.Palette.surface1 : Color.clear)
-                    .overlay(alignment: inner) {
-                        if on {
-                            Rectangle().fill(TL.Palette.ion)
-                                .frame(width: 2)
-                                .padding(.vertical, 12)
-                                .tlGlow(radius: 6)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(section.title)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .frame(maxHeight: .infinity)
-        .padding(.top, statusHeight)
-        .padding(.bottom, 34)
-        .background(alignment: inner) { Rectangle().fill(TL.Palette.edge).frame(width: 1) }
-        .background(TL.Palette.ground)
     }
 }
 

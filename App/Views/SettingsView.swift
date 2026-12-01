@@ -426,6 +426,8 @@ struct GeofencesView: View {
                 GeofenceEditor(fence: g, car: carPosition, onSave: save,
                                onDelete: g.id.map { id in { try await delete(id) } })
             }
+            // A sheet covers the panes and the rail: no inner edges.
+            .environment(\.innerEdges, [])
         }
         // Reloads with the data: the demo's places are seeded just after launch.
         .task(id: model.dataVersion) { await load() }

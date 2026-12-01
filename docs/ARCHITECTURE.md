@@ -78,7 +78,8 @@ the "TeslaMate" name or logo (see their TRADEMARK.md).
 - **Efficiency vs. temperature**, **battery health** (projected range at 100%, estimated
   usable kWh) and **parked drain** split by whether the car actually slept.
 - **Multiple cars**, with a picker in the toolbar.
-- **iPhone + iPad**. The tab bar becomes a sidebar on iPad, and cards reflow into columns.
+- **iPhone, iPhone Duo and iPad**. The tab bar becomes a side rail on wide screens (the open
+  Duo, a phone on its side) and a sidebar on iPad, and cards reflow into columns.
 - Local notifications when charging finishes, and JSON export.
 
 ## Storage

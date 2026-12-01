@@ -32,5 +32,6 @@ extension View {
             .background(TL.Palette.ground)
             .listRowBackground(TL.Palette.surface1)
             .listRowSeparatorTint(TL.Palette.edge)
+            .modifier(InnerEdgesFix())
     }
 }

@@ -64,8 +64,10 @@ Settings' account rows and the reconnect state without signing in.
 Open or partially open in landscape, TeslaLink splits at the hinge. The left half is the
 phone app's screen for the current section; the right half goes with it. The menu moves into
 the side column the system keeps for the clock and Wi-Fi (on the right), below them, so both
-halves get the full height. Closed, and open in portrait, the menu is the tab bar along the
-bottom. The right half shows:
+halves get the full height. Open in portrait, the app is one pane with the menu in a rail
+along the left. Closed, the menu is the tab bar along the bottom. The rule is width: the tab
+bar under 600 pt (the outer screen, an iPhone upright), a side menu from there up (a phone on
+its side gets the left rail too). The right half shows:
 
 - Car: this week's numbers, recent drives and the map, or live charging while the car charges.
 - Drives and Charging: the drive or session picked on the left. Lists select instead of
