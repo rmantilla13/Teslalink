@@ -16,8 +16,9 @@ import { Welcome } from "./screens/Welcome";
 import { Empty, PageHead, Panel } from "./ui/components";
 import { Shell } from "./ui/Shell";
 
-// Read before the Supabase client starts (it starts on first use, below): an email link that
-// didn't work comes back with its error in the address, which the client would leave unexplained.
+// Read before the Supabase client starts (it starts on first use, below): an email link (to set a
+// new password) that didn't work comes back with its error in the address, which the client would
+// leave unexplained.
 const linkError = (() => {
   try {
     localStorage.removeItem("teslalink.mode"); // left by the demo this site used to have
@@ -31,13 +32,19 @@ const linkError = (() => {
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(liveAvailable ? undefined : null);
   const [source, setSource] = useState<DataSource | null>(null);
+  // Opened from a "set a new password" link: signed in, but asked for the new password first.
+  const [recovering, setRecovering] = useState(false);
 
-  // The Supabase session, kept current (the email link signs in when it opens the site).
+  // The Supabase session, kept current (a password link signs in when it opens the site).
   useEffect(() => {
     if (!liveAvailable) return;
     const auth = supabase().auth;
     void auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = auth.onAuthStateChange((_event, s) => setSession(s));
+    const { data } = auth.onAuthStateChange((event, s) => {
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
+      if (event === "SIGNED_OUT") setRecovering(false);
+      setSession(s);
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
@@ -51,6 +58,7 @@ export function App() {
 
   if (session === undefined) return null; // reading the saved session: a blink at most
   if (!userId) return <Welcome linkError={linkError} />;
+  if (recovering) return <Welcome linkError={null} setPassword={{ email: session?.user.email ?? null, onDone: () => setRecovering(false) }} />;
   if (!source) return null;
 
   return (

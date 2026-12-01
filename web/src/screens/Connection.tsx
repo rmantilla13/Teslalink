@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type AccountsResponse, type KeysResponse, type PartnerRegion, type SetupResponse, type TeslaRegion } from "../data/api";
 import { supabase } from "../data/liveSource";
 import { Button, Empty, Notice, Panel, Segmented, StateChip, type Tone } from "../ui/components";
+import { SetPasswordForm } from "./SignIn";
 
 const REGIONS: Record<TeslaRegion, string> = { na: "North America, Asia-Pacific", eu: "Europe, Middle East, Africa", cn: "China" };
 const REGION_SHORT: Record<TeslaRegion, string> = { na: "North America", eu: "Europe", cn: "China" };
@@ -137,6 +138,7 @@ export function Connection({ email }: { email: string | null }) {
       {data && <Costs data={data} />}
       <Panel title="Signed in">
         {email && <span>{email}</span>}
+        <PasswordChange />
         <div><Button variant="secondary" onClick={() => void supabase().auth.signOut()}>Sign out</Button></div>
       </Panel>
     </>
@@ -264,4 +266,19 @@ function Costs({ data }: { data: AccountsResponse }) {
       </span>
     </Panel>
   );
+}
+
+/** Changing the sign-in password (Supabase updateUser, with the current session). */
+function PasswordChange() {
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  if (!open) {
+    return (
+      <span style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
+        <Button variant="ghost" className="tl-btn--sm" onClick={() => { setDone(false); setOpen(true); }}>Change password</Button>
+        {done && <span className="caption" role="status">Password changed.</span>}
+      </span>
+    );
+  }
+  return <SetPasswordForm inSettings submitLabel="Change password" onDone={() => { setOpen(false); setDone(true); }} cancel={() => setOpen(false)} />;
 }

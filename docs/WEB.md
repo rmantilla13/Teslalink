@@ -143,13 +143,17 @@ own `teslalink.*` browser storage keys, and its own Supabase project.
 
 ## Signing in
 
-People sign in to TeslaLink with an email link (Supabase Auth, no passwords). The link opens the
-site signed in, in whichever browser opens it (Supabase's default implicit flow). A link that has
-expired or was already used comes back with an error, which the sign-in form explains.
+People sign in with an email and password (Supabase Auth; since 2026-12-01, before that by email
+link). "Forgot password, or never set one?" emails a link that opens the site signed in and asks
+for a new password before anything else; it's also how an account made with the old email-link
+sign-in gets its first password. Settings › Signed in can change the password. Passwords are at
+least 10 characters. New sign-ups are off (`enable_signup = false` in `web/supabase/config.toml`),
+so accounts are made in Supabase, not from the site. A link that has expired or was already used
+comes back with an error, which the sign-in form explains.
 
-- Supabase's built-in email sends only to members of the Supabase project's team, and only a few
-  emails an hour. For one owner that's enough, and it also means nobody else can sign in. Anyone
-  else needs custom SMTP (Supabase › Authentication › Emails).
+- Supabase's built-in email (the password links) sends only to members of the Supabase project's
+  team, and only a few emails an hour. For one owner that's enough; anyone else needs custom SMTP
+  (Supabase › Authentication › Emails).
 - The server checks who's signed in with the publishable key, so even before the service key is
   set, Settings can say what the server is missing.
 - Linking Tesla accounts and the server setup are for the emails in `OWNER_EMAILS` only: every

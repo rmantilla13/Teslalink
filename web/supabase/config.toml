@@ -3,8 +3,12 @@
 #   supabase config push --workdir . --project-ref zqksvtegntkwmylqzsud
 # (`supabase config diff` with the same flags previews it.) Applied 2026-11-30.
 
-# Where Supabase's email sign-in links may send people back to. Without these, links went to
-# Supabase's default Site URL (http://localhost:3000).
+# Where Supabase's email links (setting a new password) may send people back to. Without these,
+# links went to Supabase's default Site URL (http://localhost:3000).
 [auth]
+# Sign-in is by email and password (2026-12-01). Accounts aren't created from the site: new
+# sign-ups are off, and the owner's account gets its password through "Forgot password".
+enable_signup = false
+minimum_password_length = 10
 site_url = "https://fzero.app"
 additional_redirect_urls = ["https://fzero.app/**", "https://teslalink.vercel.app/**", "http://localhost:5317/**", "teslalink://auth/callback"]

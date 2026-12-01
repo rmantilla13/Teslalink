@@ -8,7 +8,7 @@ import { Notice } from "../ui/components";
 import { Glyph, LogoMark } from "../ui/Glyph";
 import { MetalWord } from "../ui/MetalWord";
 import { useMediaQuery, useResolvedTheme } from "../ui/media";
-import { SignInForm } from "./SignIn";
+import { SetPasswordForm, SignInForm } from "./SignIn";
 import "../styles/welcome.css";
 
 // The metal word's size. The canvas can't read CSS, so the static word uses these same literals.
@@ -16,7 +16,11 @@ const PHONE = "(max-width: 600px)";
 const FONT_WIDE = '600 76px/80px "Chakra Petch", Barlow, system-ui, sans-serif';
 const FONT_PHONE = '600 56px/60px "Chakra Petch", Barlow, system-ui, sans-serif';
 
-export function Welcome({ linkError }: { linkError: string | null }) {
+export function Welcome({ linkError, setPassword }: {
+  linkError: string | null;
+  /** Arrived from a "set a new password" link: the card asks for it instead of signing in. */
+  setPassword?: { email: string | null; onDone: () => void };
+}) {
   const theme = useResolvedTheme();
   const osDark = useMediaQuery("(prefers-color-scheme: dark)");
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -68,14 +72,17 @@ export function Welcome({ linkError }: { linkError: string | null }) {
               <div className="wl-card__face tl-cut"><div className="wl-card__bar" /></div>
             </div>
             <div className="wl-card__body">
-              <header className="wl-card__head"><h2 id="wl-card-title" className="tl-label">Sign in</h2></header>
-              <p className="wl-card__intro">Get a sign-in link by email. No password to remember.</p>
-              {liveAvailable ? <SignInForm initialError={linkError} invite={entered && !inviteDone} onSent={replay} /> : (
+              <header className="wl-card__head"><h2 id="wl-card-title" className="tl-label">{setPassword ? "Set a new password" : "Sign in"}</h2></header>
+              <p className="wl-card__intro">{setPassword
+                ? `Choose a new password${setPassword.email ? ` for ${setPassword.email}` : ""}. You'll sign in with it from now on.`
+                : "Sign in with your email and password."}</p>
+              {setPassword ? <SetPasswordForm onDone={setPassword.onDone} submitLabel="Save and continue" />
+                : liveAvailable ? <SignInForm initialError={linkError} invite={entered && !inviteDone} onSent={replay} /> : (
                 <Notice tone="amber">
                   This copy of TeslaLink isn't connected to its Supabase project. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then build it again.
                 </Notice>
               )}
-              <p className="wl-card__foot"><Glyph name="lock" size={14} /><span>TeslaLink lets your car sleep. It never wakes it on its own and never unlocks or starts it.</span></p>
+              <p className="wl-card__foot"><Glyph name="lock" size={14} /><span>TeslaLink lets your car sleep and never wakes it on its own. Car controls are for the owner only, and it never starts the car.</span></p>
             </div>
           </section>
         </div>
