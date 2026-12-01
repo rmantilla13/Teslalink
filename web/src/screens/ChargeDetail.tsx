@@ -2,14 +2,14 @@
 
 import { useParams } from "react-router";
 import { chargeIsDCFast, chargeIsOpen, chargingEfficiency, type ChargeSample, type Tariff } from "../core/models";
+import { offPeakBands } from "../data/analytics";
 import { usePrefs } from "../data/prefs";
 import { useLoad } from "../data/source";
 import { LineChart } from "../ui/charts";
 import { Empty, PageHead, Panel, Readout } from "../ui/components";
 import { DASH, duration, Fmt, time } from "../ui/format";
-import { fenceMap, placeName } from "../ui/places";
+import { currencyOf, fenceMap, placeName } from "../ui/places";
 import { RouteMap } from "../ui/RouteMap";
-import { currencyOf } from "./Charging";
 
 export function ChargeDetail() {
   const id = Number(useParams().id);
@@ -17,8 +17,9 @@ export function ChargeDetail() {
   const { data, loading } = useLoad(async (s) => {
     const charge = await s.charge(id);
     if (!charge || charge.id == null) return null;
-    const [samples, fences] = await Promise.all([s.samples(charge.id), s.geofences()]);
-    return { charge, samples, fences: fenceMap(fences) };
+    // The owner's zone prices the time-of-use windows; without it, the browser's stands in.
+    const [samples, fences, timeZone] = await Promise.all([s.samples(charge.id), s.geofences(), s.timeZone().catch(() => null)]);
+    return { charge, samples, fences: fenceMap(fences), timeZone };
   }, [id]);
 
   if (loading && !data) return <div className="page" />;
@@ -59,13 +60,15 @@ export function ChargeDetail() {
             : <Empty glyph="pin" title="No location">The car didn't report where it charged.</Empty>}
         </Panel>
       </div>
-      <SessionCharts samples={samples} live={chargeIsOpen(c)} tariff={fence?.tariff ?? null} />
+      <SessionCharts samples={samples} live={chargeIsOpen(c)} tariff={fence?.tariff ?? null} timeZone={data.timeZone} />
     </div>
   );
 }
 
-export function SessionCharts({ samples, live, tariff, limit, compact }: {
+export function SessionCharts({ samples, live, tariff, timeZone, limit, compact }: {
   samples: ChargeSample[]; live: boolean; tariff: Tariff | null; limit?: number | null;
+  /** The owner's time zone, which the tariff's off-peak windows are in (the server prices in it). */
+  timeZone?: string | null;
   /** Just the power curve, without panels: for the Car screen's charging panel. */
   compact?: boolean;
 }) {
@@ -78,7 +81,7 @@ export function SessionCharts({ samples, live, tariff, limit, compact }: {
   const min = (t: number) => (t - t0) / 60_000;
   const span = min(samples[samples.length - 1].timestamp);
   const xTicks: [number, string][] = [[0, time(t0)], [span / 2, time(t0 + (span / 2) * 60_000)], [span, live ? "now" : time(t0 + span * 60_000)]];
-  const bands = tariff ? offPeakBands(tariff, t0, samples[samples.length - 1].timestamp).map((b) => ({ from: min(b.from), to: min(b.to), label: "Off-peak" })) : undefined;
+  const bands = tariff ? offPeakBands(tariff, t0, samples[samples.length - 1].timestamp, timeZone).map((b) => ({ from: min(b.from), to: min(b.to), label: "Off-peak" })) : undefined;
   const power = samples.filter((s) => s.chargerPowerKw != null).map((s) => ({ x: min(s.timestamp), y: s.chargerPowerKw! }));
   if (compact) {
     return <LineChart series={[{ points: power, color: "var(--charge)", fill: true }]} liveEnd={live} xTicks={xTicks} bands={bands} height={160} label="Charging power so far, in kilowatts" />;
@@ -107,21 +110,3 @@ function tariffText(t: Tariff, f: Fmt): string {
 }
 
 const hhmm = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-
-/** The cheapest time-of-use windows that overlap [from, to], in local time, as absolute times. */
-export function offPeakBands(t: Tariff, from: number, to: number): { from: number; to: number }[] {
-  if (!t.windows.length) return [];
-  const cheapest = Math.min(...t.windows.map((w) => w.pricePerUnit));
-  if (cheapest >= t.pricePerUnit) return [];
-  const out: { from: number; to: number }[] = [];
-  // Start the day before: a 22:00–06:00 window that began yesterday covers a 01:00 session.
-  for (let day = new Date(from - 86_400_000); day.getTime() <= to + 86_400_000; day.setDate(day.getDate() + 1)) {
-    const midnight = new Date(day); midnight.setHours(0, 0, 0, 0);
-    for (const w of t.windows.filter((w) => w.pricePerUnit === cheapest)) {
-      const start = midnight.getTime() + w.startMinute * 60_000;
-      const end = midnight.getTime() + (w.endMinute > w.startMinute ? w.endMinute : w.endMinute + 1440) * 60_000;
-      if (end > from && start < to) out.push({ from: Math.max(start, from), to: Math.min(end, to) });
-    }
-  }
-  return out;
-}

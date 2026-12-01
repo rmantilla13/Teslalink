@@ -1,7 +1,7 @@
 // GET /api/vehicles/extra?vin&kind=chargers|notes: more from Tesla about one of the signed-in
 // person's cars, fetched only when asked: nearby charging sites (Superchargers with free stalls)
-// or the release notes of its software. One billed request each. The car has to be awake; it's
-// never woken for these.
+// or the release notes of its software. One request each: nearby charging sites is billed like a
+// reading ($0.002), release notes are free. The car has to be awake; it's never woken for these.
 
 import { chargingSitesFrom, releaseNotesFrom } from "../../src/core/fleet/extras.js";
 import type { FleetRegion } from "../../src/core/fleet/accounts.js";

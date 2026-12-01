@@ -80,7 +80,7 @@ export async function seedDemo(store: LogStore, { days = 30, now = Date.now() }:
       const { drive, positions } = makeDrive(t.from, t.to, begin, odometer, soc, temp, rng);
       let d = await store.saveDrive(drive);
       await store.insertPositions(positions.map((p) => ({ ...p, driveID: d.id })));
-      d = summarizeDrive(d, positions, vehicle.efficiencyKwhPerKm);
+      d = summarizeDrive(d, positions, vehicle.efficiencyKwhPerKm != null ? { kwhPerKm: vehicle.efficiencyKwhPerKm, estimated: false } : null);
       d.startGeofenceID = t.fenceA;
       d.endGeofenceID = t.fenceB;
       d = await store.saveDrive(d);

@@ -47,7 +47,11 @@ export interface DataSource {
   charges(vin: string, q?: RangeQuery): Promise<ChargeSession[]>;
   charge(id: RecordID): Promise<ChargeSession | null>;
   samples(sessionID: RecordID): Promise<ChargeSample[]>;
+  /** States that overlap the range (one that began before `from` but ran into it counts). */
   states(vin: string, q?: RangeQuery): Promise<StateRecord[]>;
+  /** The owner's IANA time zone from their settings: the one the server prices time-of-use
+   *  tariffs in. null when there are no settings yet. */
+  timeZone(): Promise<string | null>;
   geofences(): Promise<Geofence[]>;
   saveGeofence(g: Geofence): Promise<Geofence>;
   deleteGeofence(id: RecordID): Promise<void>;

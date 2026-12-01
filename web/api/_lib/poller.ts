@@ -12,10 +12,16 @@ import { PgStore } from "./pgStore.js";
 import { AccountTokens, teslaApp, UsageCounter } from "./tesla.js";
 import { accountProblem } from "./vehicles.js";
 
-/** Cadence for a logger that runs around the clock on a per-request bill. The iOS defaults (status
- *  every 2 minutes asleep, vehicle_data every 2 minutes while Sentry is on) would cost ~$40 a month
- *  each; these keep a typical car near $15–25 before Tesla's $10 credit. People can override any
- *  of them in user_settings.logger_settings. */
+/** Cadence for a logger that runs around the clock on a per-request bill. Tesla bills each
+ *  vehicle_data ($0.002) but not the connection checks made while a car sleeps or is left alone
+ *  to sleep, so the intervals that cost money are the ones that read the car: driving (the
+ *  bulk of the bill: an hour a day at 15 s is ~$14 a month), charging, and an awake car kept up
+ *  by Sentry and the like (every 15 minutes here, every 2 on iOS) or by someone in it (every 2
+ *  minutes here, every minute on iOS). statusInterval and
+ *  asleepInterval cost nothing; they only set how late a drive that starts from sleep is noticed.
+ *  A typical car comes to ~$20–25 a month at these, before Tesla's $10 credit, which is per
+ *  developer account and so shared by all the owner's cars. People can override any of them in
+ *  user_settings.logger_settings. */
 export const SERVER_DEFAULTS: Partial<LoggerSettings> = {
   drivingInterval: 15,
   chargingInterval: 60,
@@ -26,8 +32,9 @@ export const SERVER_DEFAULTS: Partial<LoggerSettings> = {
   retryInterval: 60,
 };
 
-/** Waits after a failure retrying won't fix soon. Tesla bills refused requests too (anything
- *  below 500), so a car whose account needs attention is asked again hourly, not every minute. */
+/** Waits after a failure retrying won't fix soon. A refused vehicle_data is still billed (Tesla
+ *  bills anything below 500 on a billed endpoint), and asking again every minute wouldn't fix it,
+ *  so a car whose account needs attention is asked again hourly, not every minute. */
 const ACCOUNT_PROBLEM_WAIT_MS = 3_600_000;
 const OTHER_FAILURE_WAIT_MS = 300_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -111,7 +118,7 @@ export class PollRun {
     try {
       let auth = this.tokens.get(account.id);
       if (!auth) { auth = new AccountTokens(db, account.id, account.user_id, teslaApp(account.region)); this.tokens.set(account.id, auth); }
-      const client = new FleetClient({ region: account.region, tokens: auth, onRequest: (i) => this.usage.add(v.id, v.user_id, i.status) });
+      const client = new FleetClient({ region: account.region, tokens: auth, onRequest: (i) => this.usage.add(v.id, v.user_id, i) });
       const s = this.settings.get(v.user_id);
       logger = await VehicleLogger.open({ vin: v.vin, source: client, store: new PgStore(db, v.user_id), settings: { ...SERVER_DEFAULTS, ...s?.logger_settings }, timeZone: s?.time_zone });
       // The row's next reading was brought forward (Wake, or logging turned back on) past what the

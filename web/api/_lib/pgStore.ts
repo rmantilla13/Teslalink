@@ -4,6 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ChargeSample, ChargeSession, Drive, Geofence, Millis, Position, RecordID, SoftwareUpdate, StateKind, StateRecord, Vehicle } from "../../src/core/models.js";
 import type { LogStore, Range } from "../../src/core/store.js";
+import { driveEnergyFromRange, restatedDriveEnergy } from "../../src/core/summarizers.js";
 import {
   chargeFromRow, chargeToRow, driveFromRow, driveToRow, geofenceFromRow, geofenceToRow, positionFromRow, positionToRow, sampleFromRow, sampleToRow, stateFromRow,
   type ChargeRow, type ChargeSampleRow, type DriveRow, type GeofenceRow, type PositionRow, type StateRow,
@@ -11,6 +12,8 @@ import {
 
 const iso = (t: Millis) => new Date(t).toISOString();
 const PAGE = 1000;
+/** Drive updates sent at once when restating energy. */
+const RECOMPUTE_BATCH = 8;
 
 function check<T>(r: { data: T | null; error: { message: string } | null }): T {
   if (r.error) throw new Error(r.error.message);
@@ -106,6 +109,31 @@ export class PgStore implements LogStore {
 
   async deleteDrive(id: RecordID) {
     check(await this.db.from("drives").delete().eq("id", id).eq("user_id", this.userId));
+  }
+
+  async recomputeDriveEnergy(vin: string, kwhPerKm: number, estimated: boolean) {
+    const id = await this.vehicleId(vin);
+    const consumption = { kwhPerKm, estimated };
+    type Row = Pick<DriveRow, "id" | "distance_km" | "start_rated_range_km" | "end_rated_range_km" | "start_estimated">;
+    const rows = await this.all<Row>((a, b) => this.db.from("drives").select("id,distance_km,start_rated_range_km,end_rated_range_km,start_estimated")
+      .eq("user_id", this.userId).eq("vehicle_id", id).not("end_date", "is", null).eq("is_inferred", false).order("id").range(a, b));
+    // One update per drive: each gets its own figure, and the identity id can't go through an
+    // upsert. It only runs when the car's consumption figure changes, which is rare. Only the two
+    // energy columns are written, so an address the geocoder fills in meanwhile isn't undone.
+    for (let i = 0; i < rows.length; i += RECOMPUTE_BATCH) {
+      await Promise.all(rows.slice(i, i + RECOMPUTE_BATCH).map(async (r) => {
+        let energy: { energyUsedKwh: number | null; energyEstimated: boolean };
+        if (r.start_estimated) {
+          // Found already moving: only its readings say how its start was known (restatedDriveEnergy).
+          const row = check(await this.db.from("drives").select("*").eq("id", r.id).eq("user_id", this.userId).single()) as DriveRow;
+          energy = restatedDriveEnergy(driveFromRow(row, vin), await this.positions(r.id), consumption);
+        } else {
+          const e = driveEnergyFromRange({ distanceKm: r.distance_km, startRatedRangeKm: r.start_rated_range_km, endRatedRangeKm: r.end_rated_range_km }, kwhPerKm);
+          energy = { energyUsedKwh: e, energyEstimated: e != null && estimated };
+        }
+        check(await this.db.from("drives").update({ energy_used_kwh: energy.energyUsedKwh, energy_estimated: energy.energyEstimated }).eq("id", r.id).eq("user_id", this.userId));
+      }));
+    }
   }
 
   // MARK: Positions

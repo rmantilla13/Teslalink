@@ -42,7 +42,7 @@ describe("Fleet decoding", () => {
     expect(s.odometerKm!).toBeCloseTo(16093.44, 2);
     expect(s.chargingState).toBe("Charging");
     expect(s.shiftState).toBeNull();
-    expect(s.speedKmh).toBe(0);
+    expect(s.speedKmh).toBeNull(); // no gear and no speed: unknown, not standing still
     expect(s.doorsOpen.rearTrunk).toBe(true);
     expect(s.softwareUpdateStatus).toBeNull();
     expect(s.config?.model).toBe("model3");

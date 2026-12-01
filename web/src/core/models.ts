@@ -115,6 +115,11 @@ export interface VehicleSnapshot {
 
 export const hasPosition = (s: VehicleSnapshot): boolean => s.latitude != null && s.longitude != null;
 
+/** In gear (D, R, N), or rolling while the car reports no gear at all. Tesla sometimes sends no
+ *  shift state; a speed above zero still means the car is driving. */
+export const snapshotIsMoving = (s: VehicleSnapshot): boolean =>
+  shiftIsMoving(s.shiftState) || (s.shiftState == null && (s.speedKmh ?? 0) > 0);
+
 // MARK: Logged records
 
 export interface Vehicle {
@@ -189,22 +194,33 @@ export interface Drive {
   speedMaxKmh?: number | null;
   powerMaxKw?: number | null;
   powerMinKw?: number | null;
+  /** null when the car reported no elevation (the Fleet API never does; phone GPS can). */
   ascentM?: number | null;
   descentM?: number | null;
   outsideTempAvgC?: number | null;
   insideTempAvgC?: number | null;
+  /** Rated range lost × the car's consumption per rated km. null when that can't be known. */
   energyUsedKwh?: number | null;
-  /** True when reconstructed from sparse snapshots rather than followed live. */
+  /** True when reconstructed from sparse snapshots rather than followed live: the car was seen
+   *  parked in two places and never moving. Its time is a window, not a duration. */
   isInferred: boolean;
+  /** The drive was first seen already moving: its start (time, place, odometer) was filled in
+   *  from the last parked reading. */
+  startEstimated?: boolean;
+  /** Energy used rests on an estimate: a model's typical consumption rather than the car's own,
+   *  or a start battery reading extrapolated from the rest of the drive. */
+  energyEstimated?: boolean;
   /** A simplified route (at most ~32 points) for list thumbnails. */
   routePreview?: RoutePoint[] | null;
 }
 
 export const driveIsOpen = (d: Drive): boolean => d.endDate == null;
+/** Below a kilometre, a rated km lost or gained rounds the figure into nonsense. */
 export const driveEfficiencyWhPerKm = (d: Drive): number | null =>
-  d.energyUsedKwh != null && d.distanceKm != null && d.distanceKm > 0.5 ? (d.energyUsedKwh * 1000) / d.distanceKm : null;
+  d.energyUsedKwh != null && d.distanceKm != null && d.distanceKm >= 1 ? (d.energyUsedKwh * 1000) / d.distanceKm : null;
+/** null for an inferred drive: its time is the window it happened in, not how long it took. */
 export const driveAverageSpeedKmh = (d: Drive): number | null =>
-  d.distanceKm != null && d.durationMin != null && d.durationMin > 0 ? d.distanceKm / (d.durationMin / 60) : null;
+  !d.isInferred && d.distanceKm != null && d.durationMin != null && d.durationMin > 0 ? d.distanceKm / (d.durationMin / 60) : null;
 
 export interface ChargeSession {
   id?: RecordID | null;

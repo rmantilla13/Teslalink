@@ -89,7 +89,9 @@ export function snapshotFromVehicleData(v: RawVehicleData, receivedAt: number): 
   const d = v.drive_state;
   if (d) {
     s.shiftState = d.shift_state && SHIFT.has(d.shift_state) ? (d.shift_state as ShiftState) : null;
-    s.speedKmh = d.speed != null ? d.speed * KM_PER_MILE : s.shiftState == null || s.shiftState === "P" ? 0 : null;
+    // Tesla leaves speed out when it has none to give. Only Park says the car is standing still;
+    // with no gear reported the speed stays unknown, or a car on the move would read as parked.
+    s.speedKmh = d.speed != null ? d.speed * KM_PER_MILE : s.shiftState === "P" ? 0 : null;
     s.powerKw = d.power ?? null;
     s.latitude = d.latitude ?? null;
     s.longitude = d.longitude ?? null;

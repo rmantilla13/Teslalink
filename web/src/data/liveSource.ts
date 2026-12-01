@@ -154,11 +154,20 @@ export class LiveSource implements DataSource {
     if (id == null) return [];
     const rows = await this.all<StateRow>((a, b) => {
       let query = this.db.from("states").select("*").eq("vehicle_id", id).order("start_date");
-      if (q.from != null) query = query.gte("start_date", new Date(q.from).toISOString());
+      // Every state that overlaps the range, as the server's store reads them: one that began
+      // before `from` and still ran then (or still runs) counts, or the range would open with a
+      // hole until the next change of state.
+      if (q.from != null) query = query.or(`end_date.is.null,end_date.gte.${new Date(q.from).toISOString()}`);
       if (q.to != null) query = query.lt("start_date", new Date(q.to).toISOString());
       return query.range(a, b);
     }, q.limit);
     return rows.map((r) => stateFromRow(r, vin));
+  }
+
+  async timeZone() {
+    const { data, error } = await this.db.from("user_settings").select("time_zone").eq("user_id", this.userId).maybeSingle();
+    if (error) throw error;
+    return (data as { time_zone: string | null } | null)?.time_zone ?? null;
   }
 
   async geofences() {

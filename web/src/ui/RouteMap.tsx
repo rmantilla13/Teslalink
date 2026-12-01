@@ -1,5 +1,6 @@
 // Maps: MapLibre with OpenFreeMap's vector tiles (no key, no usage limits), dark for Night and
-// Positron for Daylight. Drive routes are coloured by speed, edge-strong → ion → lightbar.
+// Positron for Daylight. Drive routes are coloured by speed, edge-strong → ion → lightbar; the
+// stretches the car didn't report (where a drive began before it was seen) are dashed.
 
 import "maplibre-gl/dist/maplibre-gl.css";
 // MapLibre finds its worker next to its own file, which breaks once Vite bundles it; let Vite build
@@ -31,11 +32,14 @@ function useSchemeKey(): string {
 
 type Marker = { lat: number; lon: number; kind: "start" | "end" | "car" | "charge" };
 
-export function RouteMap({ positions, route, markers = [], short, label, interactive = true }: {
-  positions?: Position[]; route?: RoutePoint[] | null; markers?: Marker[]; short?: boolean; label: string; interactive?: boolean;
+export function RouteMap({ positions, route, unseen = [], markers = [], short, label, interactive = true }: {
+  positions?: Position[]; route?: RoutePoint[] | null;
+  /** Straight lines the car wasn't seen driving (an estimated start, an inferred drive): dashed. */
+  unseen?: RoutePoint[][];
+  markers?: Marker[]; short?: boolean; label: string; interactive?: boolean;
 }) {
   const scheme = useSchemeKey();
-  return <MapView key={scheme} positions={positions} route={route} markers={markers} short={short} label={label} interactive={interactive} light={scheme === "light"} />;
+  return <MapView key={scheme} positions={positions} route={route} unseen={unseen} markers={markers} short={short} label={label} interactive={interactive} light={scheme === "light"} />;
 }
 
 type Point = { lat: number; lon: number; speed: number | null };
@@ -45,8 +49,8 @@ const pointsOf = (positions?: Position[], route?: RoutePoint[] | null): Point[] 
   positions?.length ? positions.map((p) => ({ lat: p.latitude, lon: p.longitude, speed: p.speedKmh ?? null })) :
     (route ?? []).map((p) => ({ lat: p.lat, lon: p.lon, speed: null }));
 
-function boundsOf(pts: Point[], markers: Marker[]): [[number, number], [number, number]] | null {
-  const all = [...pts.map((p) => [p.lon, p.lat]), ...markers.map((m) => [m.lon, m.lat])];
+function boundsOf(pts: Point[], markers: Marker[], unseen: RoutePoint[][] = []): [[number, number], [number, number]] | null {
+  const all = [...pts.map((p) => [p.lon, p.lat]), ...markers.map((m) => [m.lon, m.lat]), ...unseen.flat().map((p) => [p.lon, p.lat])];
   if (all.length === 0) return null;
   const lons = all.map((p) => p[0]), lats = all.map((p) => p[1]);
   return [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
@@ -57,8 +61,8 @@ const FIT = { padding: 40, maxZoom: 15 };
 /** The map is built once (per theme) and its route and markers are updated in place, so a drive
  *  that grows every 15 seconds doesn't rebuild it, and someone who pans or zooms keeps their view.
  *  Until they do, it follows the route and the car. */
-function MapView({ positions, route, markers, short, label, interactive, light }: {
-  positions?: Position[]; route?: RoutePoint[] | null; markers: Marker[]; short?: boolean; label: string; interactive: boolean; light: boolean;
+function MapView({ positions, route, unseen, markers, short, label, interactive, light }: {
+  positions?: Position[]; route?: RoutePoint[] | null; unseen: RoutePoint[][]; markers: Marker[]; short?: boolean; label: string; interactive: boolean; light: boolean;
 }) {
   const el = useRef<HTMLDivElement | null>(null);
   const live = useRef<Live | null>(null);
@@ -67,9 +71,9 @@ function MapView({ positions, route, markers, short, label, interactive, light }
   // Reloads hand over new arrays with the same content; only redraw when it changes.
   const dataKey = JSON.stringify([
     positions?.length ?? 0, positions?.[0]?.timestamp, positions?.[positions.length - 1]?.timestamp,
-    route?.length ?? 0, route?.[0], route?.[route.length - 1], markers,
+    route?.length ?? 0, route?.[0], route?.[route.length - 1], markers, unseen,
   ]);
-  const hasData = !!boundsOf(pointsOf(positions, route), markers);
+  const hasData = !!boundsOf(pointsOf(positions, route), markers, unseen);
 
   // Build the map.
   useEffect(() => {
@@ -79,7 +83,7 @@ function MapView({ positions, route, markers, short, label, interactive, light }
     import("maplibre-gl").then((maplibre) => {
       if (cancelled || !el.current) return;
       maplibre.setWorkerUrl(workerUrl);
-      const bounds = boundsOf(pointsOf(positions, route), markers)!;
+      const bounds = boundsOf(pointsOf(positions, route), markers, unseen)!;
       const m = new maplibre.Map({
         container: el.current,
         style: light ? STYLE_LIGHT : STYLE_DARK,
@@ -96,6 +100,10 @@ function MapView({ positions, route, markers, short, label, interactive, light }
         // Start the attribution folded into its (i) button; it opens on a tap.
         el.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
         const ion = token("--ion");
+        // Under the route: a guess, so thin, muted and dashed, never coloured by a speed it didn't report.
+        m.addSource("unseen", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+        m.addLayer({ id: "unseen", type: "line", source: "unseen", layout: { "line-cap": "butt", "line-join": "round" },
+          paint: { "line-color": token("--ink-muted"), "line-width": 2.5, "line-dasharray": [2, 2] } });
         m.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
         m.addLayer({ id: "route-glow", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" },
           paint: { "line-color": ion, "line-width": 9, "line-opacity": 0.18, "line-blur": 4 } });
@@ -127,6 +135,12 @@ function MapView({ positions, route, markers, short, label, interactive, light }
         geometry: { type: "LineString", coordinates: [[pts[i].lon, pts[i].lat], [p.lon, p.lat]] },
       })) : [],
     });
+    (map.getSource("unseen") as import("maplibre-gl").GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: unseen.filter((line) => line.length > 1).map((line) => ({
+        type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line.map((p) => [p.lon, p.lat]) },
+      })),
+    });
     map.setPaintProperty("route", "line-color", hasSpeed
       ? ["interpolate", ["linear"], ["get", "speed"], 0, steel, maxSpeed * 0.55, ion, maxSpeed, lightbar]
       : ion);
@@ -146,18 +160,23 @@ function MapView({ positions, route, markers, short, label, interactive, light }
     for (const extra of state.markers.splice(markers.length)) extra.marker.remove();
 
     // Follow the route and the car until someone moves the map themselves.
-    const bounds = boundsOf(pts, markers);
+    const bounds = boundsOf(pts, markers, unseen);
     if (bounds && !state.userMoved) map.fitBounds(bounds, { ...FIT, duration: state.drawn ? 600 : 0 });
     state.drawn = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, dataKey]);
 
-  if (failed) return <div className={`map${short ? " map--short" : ""}`} role="img" aria-label={label}><RouteSketch points={route ?? positions?.map((p) => ({ lat: p.latitude, lon: p.longitude })) ?? []} /></div>;
+  if (failed) {
+    const seen = route ?? positions?.map((p) => ({ lat: p.latitude, lon: p.longitude })) ?? [];
+    return <div className={`map${short ? " map--short" : ""}`} role="img" aria-label={label}>
+      <RouteSketch points={seen.length > 1 ? seen : unseen[0] ?? []} dashed={seen.length < 2} />
+    </div>;
+  }
   return <div ref={el} className={`map${short ? " map--short" : ""}`} role="img" aria-label={label} />;
 }
 
 /** A route drawn without a basemap: list thumbnails, and the fallback when tiles don't load. */
-export function RouteSketch({ points, stroke = "currentColor" }: { points: RoutePoint[]; stroke?: string }) {
+export function RouteSketch({ points, stroke = "currentColor", dashed }: { points: RoutePoint[]; stroke?: string; dashed?: boolean }) {
   if (points.length < 2) return <svg viewBox="0 0 44 36" width="100%" height="100%" aria-hidden="true" />;
   const lats = points.map((p) => p.lat), lons = points.map((p) => p.lon);
   const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLon = Math.min(...lons), maxLon = Math.max(...lons);
@@ -168,7 +187,8 @@ export function RouteSketch({ points, stroke = "currentColor" }: { points: Route
   const d = points.map((p, i) => `${i ? "L" : "M"}${(ox + (p.lon - minLon) * kx * s).toFixed(1)},${(oy + (maxLat - p.lat) * s).toFixed(1)}`).join(" ");
   return (
     <svg viewBox="0 0 44 36" width="100%" height="100%" aria-hidden="true">
-      <path d={d} fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap="square" strokeLinejoin="miter" />
+      <path d={d} fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap={dashed ? "butt" : "square"} strokeLinejoin="miter"
+        strokeDasharray={dashed ? "3 2.5" : undefined} />
     </svg>
   );
 }

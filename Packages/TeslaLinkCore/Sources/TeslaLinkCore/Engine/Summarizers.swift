@@ -46,13 +46,23 @@ public enum DriveSummarizer {
         d.outsideTempAvgC = average(vehicle.compactMap(\.outsideTempC))
         d.insideTempAvgC = average(vehicle.compactMap(\.insideTempC))
 
-        // Prefer the densest elevation source (phone GPS) when available.
+        // Prefer the densest elevation source (phone GPS) when available. Fewer than two readings
+        // is unknown, not flat (the Fleet API reports no elevation at all), so nothing is stored.
         let phoneElev = sorted.filter { $0.source == .phone }.compactMap(\.elevationM)
         let elev = phoneElev.count >= 10 ? phoneElev : sorted.compactMap(\.elevationM)
-        let (up, down) = GeoMath.elevationChange(elev)
-        d.ascentM = up
-        d.descentM = down
+        if elev.count >= 2 {
+            let (up, down) = GeoMath.elevationChange(elev)
+            d.ascentM = up
+            d.descentM = down
+        } else {
+            d.ascentM = nil
+            d.descentM = nil
+        }
 
+        // The server's summarizeDrive (web/src/core/summarizers.ts) no longer integrates power, which
+        // undercounts badly at one reading every 15 s; it falls back to a model's typical consumption,
+        // or no energy at all.
+        // It's kept here as it was: only the demo runs this, and its car always has a figure.
         if let eff = efficiencyKwhPerKm, let a = d.startRatedRangeKm, let b = d.endRatedRangeKm {
             d.energyUsedKwh = max(0, (a - b) * eff)
         } else if power.count >= 2 {

@@ -141,9 +141,11 @@ struct CarMapPanel: View {
         let place = status.placeLabel(fences: data.fences, drives: data.drives)
         if let lat = snap?.latitude, let lon = snap?.longitude {
             let title = status.isDriving ? "On the road" + (place.map { " · near \($0)" } ?? "") : "Parked" + (place.map { " · \($0)" } ?? "")
-            let route = data.route(of: drive)
+            let all = data.route(of: drive)
+            // Where it was last parked, for a drive first seen already moving, is drawn dashed.
+            let route = all.filter { $0.source != .inferred }
             Card(title: title, aside: drive.map { AnyView(driveLink($0)) }) {
-                RouteMapView(positions: route.count > 1 ? route : [],
+                RouteMapView(positions: route.count > 1 ? route : [], unseen: drive?.unseen(all) ?? [],
                              marks: [MapMark(kind: .car, latitude: lat, longitude: lon, heading: status.isDriving ? snap?.heading : nil)],
                              coloring: .speed, height: height,
                              label: status.isDriving ? "\(vehicle.displayName) on the road, with the route so far" : "\(vehicle.displayName)'s location")
@@ -184,22 +186,23 @@ struct CarWeekPanels: View {
         let f = Fmt(model.settings.units)
         let now = Date()
         let weekFrom = now.addingTimeInterval(-7 * 86_400)
-        let recent = Array(data.drives.sorted { $0.startDate > $1.startDate }.prefix(4))
-        let hasWeek = data.drives.contains { $0.startDate >= weekFrom } || data.charges.contains { $0.startDate >= weekFrom }
+        let drives = data.drives.map { $0.withShownEnergy(learnedKwhPerKm: vehicle.efficiencyKwhPerKm, fromServer: !model.isDemo) }
+        let recent = Array(drives.sorted { $0.listedAt > $1.listedAt }.prefix(4))
+        let hasWeek = drives.contains { $0.listedAt >= weekFrom } || data.charges.contains { $0.startDate >= weekFrom }
         if !recent.isEmpty || hasWeek {
-            let week = PeriodStats(drives: data.drives.filter { !$0.isOpen && $0.startDate >= weekFrom },
-                                   charges: data.charges.filter { !$0.isOpen && $0.startDate >= weekFrom })
+            let weekDrives = drives.filter { !$0.isOpen && $0.listedAt >= weekFrom }
+            let week = PeriodStats(drives: weekDrives, charges: data.charges.filter { !$0.isOpen && $0.startDate >= weekFrom })
             let health = DegradationEstimator.healthPercent(
                 DegradationEstimator.series(charges: data.charges, efficiencyKwhPerKm: vehicle.efficiencyKwhPerKm))
             if wide {
                 HStack(alignment: .top, spacing: TL.Space.s4) {
-                    recentCard(recent, f).frame(maxWidth: .infinity)
-                    tiles(week, health, f).frame(maxWidth: .infinity)
+                    recentCard(recent, typical: DriveRow.typicalEfficiency(drives), f).frame(maxWidth: .infinity)
+                    tiles(week, approx: weekDrives.approx, health, f).frame(maxWidth: .infinity)
                 }
             } else {
                 VStack(spacing: TL.Space.s4) {
-                    recentCard(recent, f)
-                    tiles(week, health, f)
+                    recentCard(recent, typical: DriveRow.typicalEfficiency(drives), f)
+                    tiles(week, approx: weekDrives.approx, health, f)
                 }
             }
         } else {
@@ -208,8 +211,7 @@ struct CarWeekPanels: View {
         }
     }
 
-    private func recentCard(_ recent: [Drive], _ f: Fmt) -> some View {
-        let typical = DriveRow.typicalEfficiency(data.drives)
+    private func recentCard(_ recent: [Drive], typical: Double?, _ f: Fmt) -> some View {
         let fences = data.fenceMap
         // Rows run the full width under their heading, like the Drives list's day groups.
         return VStack(alignment: .leading, spacing: TL.Space.s2) {
@@ -251,10 +253,11 @@ struct CarWeekPanels: View {
         }
     }
 
-    private func tiles(_ week: PeriodStats, _ health: Double?, _ f: Fmt) -> some View {
+    /// `approx` is "≈" when an energy figure in the week is an estimate.
+    private func tiles(_ week: PeriodStats, approx: String, _ health: Double?, _ f: Fmt) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: TL.Space.s3), GridItem(.flexible(), spacing: TL.Space.s3)], spacing: TL.Space.s3) {
-            StatTile(title: "This week", value: f.distance(week.distanceKm, digits: 0))
-            StatTile(title: "Efficiency", value: f.efficiency(whPerKm: week.efficiencyWhPerKm), tone: TL.Palette.charge)
+            StatTile(title: "Last 7 days", value: f.distance(week.distanceKm, digits: 0))
+            StatTile(title: "Efficiency", value: week.efficiencyWhPerKm.map { approx + f.efficiency(whPerKm: $0) } ?? "–", tone: TL.Palette.charge)
             StatTile(title: "Charged", value: f.energy(week.energyAddedKwh))
             NoteTile(title: "Battery health", value: health.map { "\($0.formatted(.number.precision(.fractionLength(1)))) %" } ?? "–",
                      note: health == nil ? "Needs a few charges" : nil)

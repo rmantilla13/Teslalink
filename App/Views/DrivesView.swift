@@ -28,20 +28,23 @@ struct DrivesView: View {
         let f = Fmt(model.settings.units)
         let vehicle = model.selectedVehicle
         let state = model.status(for: vehicle?.vin ?? "").state
-        let shown = loadedVIN == vehicle?.vin ? drives : []
+        let shown = (loadedVIN == vehicle?.vin ? drives : [])
+            .map { $0.withShownEnergy(learnedKwhPerKm: vehicle?.efficiencyKwhPerKm, fromServer: !model.isDemo) }
         let weekStart = Date().addingTimeInterval(-7 * 86_400)
-        let week = shown.filter { $0.startDate >= weekStart && !$0.isOpen }
+        let week = shown.filter { $0.listedAt >= weekStart && !$0.isOpen }
         let weekStats = PeriodStats(drives: week, charges: [])
+        let weekEnergy = week.contains { $0.energyUsedKwh != nil } ? week.approx + f.energy(weekStats.energyUsedKwh) : "–"
         let typical = DriveRow.typicalEfficiency(shown)
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 ScreenHeader(back: backTitle, label: vehicle?.displayName, title: "Drives")
                 TileGrid {
-                    StatTile(title: "This week", value: f.distance(weekStats.distanceKm, digits: 0))
+                    StatTile(title: "Last 7 days", value: f.distance(weekStats.distanceKm, digits: 0))
                     StatTile(title: "Drives", value: "\(week.count)")
-                    StatTile(title: "Energy", value: f.energy(weekStats.energyUsedKwh))
-                    StatTile(title: "Efficiency", value: f.efficiency(whPerKm: weekStats.efficiencyWhPerKm), tone: TL.Palette.charge)
+                    StatTile(title: "Energy", value: weekEnergy)
+                    StatTile(title: "Efficiency", value: weekStats.efficiencyWhPerKm.map { week.approx + f.efficiency(whPerKm: $0) } ?? "–",
+                             tone: TL.Palette.charge)
                 }
                 if shown.isEmpty {
                     Card(title: "", lightbar: false) {
@@ -106,9 +109,9 @@ struct DrivesView: View {
 
     private func groupedByDay(_ drives: [Drive]) -> [(Date, [Drive])] {
         let cal = Calendar.current
-        return Dictionary(grouping: drives) { cal.startOfDay(for: $0.startDate) }
+        return Dictionary(grouping: drives) { cal.startOfDay(for: $0.listedAt) }
             .sorted { $0.key > $1.key }
-            .map { ($0.key, $0.value.sorted { $0.startDate > $1.startDate }) }
+            .map { ($0.key, $0.value.sorted { $0.listedAt > $1.listedAt }) }
     }
 
     private func load(_ key: Key) async {
@@ -117,7 +120,7 @@ struct DrivesView: View {
         async let places = (try? await source.geofences()) ?? []
         let (fresh, freshFences) = await (list, places)
         guard !Task.isCancelled else { return }
-        drives = fresh.sorted { $0.startDate > $1.startDate }
+        drives = fresh.sorted { $0.listedAt > $1.listedAt }
         fences = ServerCarStatus.fenceMap(freshFences)
         loadedVIN = key.vin
         syncSelection()
@@ -164,27 +167,30 @@ struct DriveRow: View {
     }
 
     private var meta: String {
-        let time = Glance.clock(drive.startDate)
-        if live { return "\(time) · \(f.distance(drive.distanceKm)) so far" }
-        return "\(time) · \(f.duration(minutes: drive.durationMin))" + (drive.isInferred ? " · reconstructed" : "")
+        if live { return "\(drive.startClock) · \(f.distance(drive.distanceKm)) so far" }
+        // An inferred drive's time is unknown: only the window it happened in.
+        if drive.isInferred { return drive.window }
+        return "\(drive.startClock) · \(f.duration(minutes: drive.shownDurationMin))"
     }
 
     private var efficiencyText: String {
-        guard let e = drive.efficiencyWhPerKm else { return "–" }
-        return (drive.isInferred ? "≈" : "") + f.efficiency(whPerKm: e)
+        guard let e = drive.shownEfficiencyWhPerKm else { return "–" }
+        return (drive.energyEstimated ? "≈" : "") + f.efficiency(whPerKm: e)
     }
 
     /// Green at or under the car's typical drive, amber when well above it.
     private var efficiencyColor: Color {
-        guard let e = drive.efficiencyWhPerKm, !drive.isInferred, let typical = typicalWhPerKm else { return TL.Palette.inkMuted }
+        guard let e = drive.shownEfficiencyWhPerKm, let typical = typicalWhPerKm else { return TL.Palette.inkMuted }
         if e <= typical * 1.05 { return TL.Palette.charge }
         if e > typical * 1.12 { return TL.Palette.amber }
         return TL.Palette.inkMuted
     }
 
-    /// The median efficiency of the drives, the yardstick for colouring a drive's efficiency.
+    /// The median efficiency of finished, followed drives of 3 km or more with an energy figure:
+    /// the yardstick for colouring a drive's efficiency (short hops swing too much either way).
     static func typicalEfficiency(_ drives: [Drive]) -> Double? {
-        let v = drives.compactMap(\.efficiencyWhPerKm).sorted()
+        let v = drives.filter { !$0.isOpen && !$0.isInferred && ($0.distanceKm ?? 0) >= 3 }
+            .compactMap(\.efficiencyWhPerKm).sorted()
         return v.isEmpty ? nil : v[v.count / 2]
     }
 }
@@ -211,11 +217,12 @@ struct DriveDetailView: View {
 
     var body: some View {
         let f = Fmt(model.settings.units)
-        let d = current ?? drive
+        let d = (current ?? drive).withShownEnergy(learnedKwhPerKm: model.vehicles.first { $0.vin == drive.vin }?.efficiencyKwhPerKm,
+                                                   fromServer: !model.isDemo)
         let live = ServerCarStatus.driveIsLive(d, state: model.status(for: d.vin).state)
         ScrollView {
             VStack(spacing: TL.Space.s4) {
-                ScreenHeader(back: backTitle, label: Glance.span(d.startDate, d.endDate), title: routeTitle(d, live: live), titleSize: 30)
+                ScreenHeader(back: backTitle, label: headerLabel(d), title: routeTitle(d, live: live), titleSize: 30)
                 route(d, live: live, f: f)
                 summary(d, live: live, f: f)
                 charts(live: live, f: f)
@@ -260,25 +267,39 @@ struct DriveDetailView: View {
         return start + arrow + end
     }
 
+    /// "Mon, Nov 3 · 14:02 – 14:40"; "about 14:02" when the start is estimated; only the window
+    /// for an inferred drive.
+    private func headerLabel(_ d: Drive) -> String {
+        let day = d.listedAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        if d.isInferred { return "\(day) · time unknown" }
+        return "\(day) · \(d.startClock)" + (d.endDate.map { " – \(Glance.clock($0))" } ?? "")
+    }
+
     private func topSpeed(_ d: Drive) -> Double? {
         d.speedMaxKmh ?? positions.compactMap(\.speedKmh).max()
     }
 
+    /// What the car reported: the inferred first position (where it was last parked) is drawn as
+    /// a dashed stretch, not as part of the route.
+    private var seen: [Position] { positions.filter { $0.source != .inferred } }
+
     @ViewBuilder
     private func route(_ d: Drive, live: Bool, f: Fmt) -> some View {
-        let preview = d.routePreview ?? []
-        if positions.count > 1 || preview.count > 1 {
+        let seen = self.seen
+        let preview = d.isInferred ? [] : (d.routePreview ?? [])
+        let unseen = d.unseen(positions)
+        if seen.count > 1 || preview.count > 1 || !unseen.isEmpty {
             let marks: [MapMark] = [
                 d.startLatitude.flatMap { lat in d.startLongitude.map { MapMark(kind: .start, latitude: lat, longitude: $0) } },
                 live ? nil : d.endLatitude.flatMap { lat in d.endLongitude.map { MapMark(kind: .end, latitude: lat, longitude: $0) } },
             ].compactMap { $0 }
-            let top = colorBy == .speed ? positions.filter { $0.speedKmh != nil }.max { ($0.speedKmh ?? 0) < ($1.speedKmh ?? 0) } : nil
-            RouteMapView(positions: positions, route: preview, marks: marks, coloring: colorBy,
+            let top = colorBy == .speed ? seen.filter { $0.speedKmh != nil }.max { ($0.speedKmh ?? 0) < ($1.speedKmh ?? 0) } : nil
+            RouteMapView(positions: seen.count > 1 ? seen : [], route: preview, unseen: unseen, marks: marks, coloring: colorBy,
                          tag: top.map { RouteMapView.MapTag(latitude: $0.latitude, longitude: $0.longitude, text: f.speed($0.speedKmh)) },
                          height: 300, cut: TL.Chamfer.lg,
                          label: "The route, coloured by \(colorBy.rawValue.lowercased())")
                 .id(d.id)
-            if positions.count > 1 {
+            if seen.count > 1 {
                 // The legend sits under the map: inside it, it collided with the Maps attribution.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: TL.Space.s4) {
@@ -313,26 +334,47 @@ struct DriveDetailView: View {
     private func summary(_ d: Drive, live: Bool, f: Fmt) -> some View {
         Card(title: live ? "So far" : "Summary") {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
-                GridRow { Metric(label: "Distance", value: f.distance(d.distanceKm)); Metric(label: "Duration", value: f.duration(minutes: d.durationMin)) }
+                let approx = d.energyEstimated ? "≈" : ""
+                GridRow { Metric(label: "Distance", value: f.distance(d.distanceKm)); Metric(label: "Duration", value: f.duration(minutes: d.shownDurationMin)) }
                 GridRow { Metric(label: "Avg speed", value: f.speed(d.averageSpeedKmh)); Metric(label: "Top speed", value: f.speed(topSpeed(d))) }
-                GridRow { Metric(label: "Energy", value: f.energy(d.energyUsedKwh))
-                          Metric(label: "Efficiency", value: f.efficiency(whPerKm: d.efficiencyWhPerKm), tone: TL.Palette.charge) }
-                GridRow { Readout(label: "Battery", value: batteryLine(d)); Metric(label: "Range used", value: f.distance(rangeUsed(d), digits: 0)) }
-                GridRow { Metric(label: "Ascent", value: f.elevation(d.ascentM)); Metric(label: "Descent", value: f.elevation(d.descentM)) }
-                GridRow { Metric(label: "Max power", value: f.power(d.powerMaxKw)); Metric(label: "Max regen", value: f.power(d.powerMinKw.map { -$0 })) }
+                GridRow { Metric(label: "Energy", value: d.energyUsedKwh.map { approx + f.energy($0) } ?? "–")
+                          Metric(label: "Efficiency", value: d.shownEfficiencyWhPerKm.map { approx + f.efficiency(whPerKm: $0) } ?? "–",
+                                 tone: TL.Palette.charge) }
+                GridRow { Readout(label: "Battery", value: batteryLine(d)); Metric(label: "Range used", value: f.distance(d.rangeUsedKm, digits: 0)) }
+                if d.hasElevation(positions) {
+                    GridRow { Metric(label: "Ascent", value: f.elevation(d.ascentM)); Metric(label: "Descent", value: f.elevation(d.descentM)) }
+                }
+                GridRow { Metric(label: "Max power", value: f.power(d.shownMaxPowerKw)); Metric(label: "Max regen", value: f.power(d.shownMaxRegenKw)) }
                 GridRow { Metric(label: "Outside", value: f.temperature(d.outsideTempAvgC)); Metric(label: "Inside", value: f.temperature(d.insideTempAvgC)) }
                 GridRow { Metric(label: "Odometer", value: f.distance(d.endOdometerKm ?? d.startOdometerKm, digits: 0)); Color.clear.frame(height: 1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if d.isInferred {
-                Label("Reconstructed from sparse readings: the server wasn't following the car while it drove.", systemImage: "info.circle")
+            ForEach(notes(d), id: \.self) { note in
+                Label(note, systemImage: "info.circle")
                     .font(TL.Typeface.caption).foregroundStyle(TL.Palette.inkMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
+    /// What the figures rest on, when it isn't the car's own readings.
+    private func notes(_ d: Drive) -> [String] {
+        if d.isInferred {
+            return ["The car moved while it wasn't being followed (\(d.window.lowercased())), so only where it was parked before and after is known."]
+        }
+        var out: [String] = []
+        if d.startEstimated {
+            out.append("The car was first seen already moving, so the start is where it was last parked and the departure time is estimated.")
+        }
+        if d.energyEstimated, d.energyUsedKwh != nil {
+            out.append("≈ Energy is estimated: from the model's typical consumption until the car learns its own from charging, or from a start reading worked out from the rest of the drive.")
+        }
+        return out
+    }
+
     @ViewBuilder
     private func charts(live: Bool, f: Fmt) -> some View {
+        let positions = seen
         let speed = positions.compactMap { p in p.speedKmh.map { TLPoint(x: p.timestamp, y: f.km($0)) } }
         if speed.count > 2 {
             Card(title: "Speed", lightbar: false, aside: AnyView(ChartUnit(text: f.speedUnit))) {
@@ -377,8 +419,82 @@ struct DriveDetailView: View {
         return "\(a)% → " + (d.endBatteryLevel.map { "\($0)%" } ?? "–")
     }
 
-    private func rangeUsed(_ d: Drive) -> Double? {
-        guard let a = d.startRatedRangeKm, let b = d.endRatedRangeKm else { return nil }
+}
+
+// MARK: - Which of a drive's figures are worth showing (web/src/data/drives.ts)
+
+extension Drive {
+    /// When the drive is listed. An inferred drive's start is only when the car was last seen
+    /// parked (sometimes the evening before), so it's listed when the reading that found it moved
+    /// came in.
+    var listedAt: Date { isInferred ? (endDate ?? startDate) : startDate }
+
+    /// This drive with only the energy worth showing.
+    /// - An inferred drive has none: the range it lost includes the time parked.
+    /// - On the server, until the car learns its own consumption from charges, every figure the
+    ///   logger gives is marked as an estimate, so one that isn't is a row from before
+    ///   2026-12-01, when energy was integrated from power read every 15 s (32 to 252 Wh/km on
+    ///   one car). The demo car keeps its figures.
+    func withShownEnergy(learnedKwhPerKm: Double?, fromServer: Bool) -> Drive {
+        let legacy = fromServer && learnedKwhPerKm == nil && !energyEstimated
+        guard energyUsedKwh != nil, isInferred || legacy else { return self }
+        var d = self
+        d.energyUsedKwh = nil
+        return d
+    }
+
+    /// How long it took; an inferred drive's time is only the window it happened in.
+    var shownDurationMin: Double? { isInferred ? nil : durationMin }
+
+    /// The efficiency to show, or nil when it would mislead: none for an inferred drive, after
+    /// 3 km and 3 minutes for one still going, from a kilometre for a finished one.
+    var shownEfficiencyWhPerKm: Double? {
+        if isInferred { return nil }
+        if isOpen, (distanceKm ?? 0) < 3 || (durationMin ?? 0) < 3 { return nil }
+        return efficiencyWhPerKm
+    }
+
+    /// Rated range used; none for an inferred drive (the range also drains while parked).
+    var rangeUsedKm: Double? {
+        guard !isInferred, let a = startRatedRangeKm, let b = endRatedRangeKm else { return nil }
         return a - b
     }
+
+    var shownMaxPowerKw: Double? { powerMaxKw.flatMap { $0 > 0 ? $0 : nil } }
+    /// The most power it gave back, as a positive number; none when it never regenerated.
+    var shownMaxRegenKw: Double? { powerMinKw.flatMap { $0 < 0 ? -$0 : nil } }
+
+    /// Whether there's elevation to show. The Fleet API reports none, and rows logged before
+    /// 2026-12-01 stored that as 0 m, so the readings decide, not the stored totals.
+    func hasElevation(_ positions: [Position]) -> Bool {
+        positions.filter { $0.elevationM != nil }.count >= 2 || (ascentM ?? 0) > 0 || (descentM ?? 0) > 0
+    }
+
+    /// "about 2:14 PM" when the start is estimated (the car was first seen already moving).
+    var startClock: String { (startEstimated ? "about " : "") + Glance.clock(startDate) }
+
+    /// "Between 9:15 PM and 6:20 AM", with weekdays when the window spans days: when an inferred
+    /// drive happened.
+    var window: String {
+        guard let end = endDate else { return "Since \(Glance.clock(startDate))" }
+        let sameDay = Calendar.current.isDate(startDate, inSameDayAs: end)
+        func at(_ t: Date) -> String { sameDay ? Glance.clock(t) : t.formatted(.dateTime.weekday(.abbreviated)) + " " + Glance.clock(t) }
+        return "Between \(at(startDate)) and \(at(end))"
+    }
+
+    /// The stretches the car didn't report: from a drive's last parked spot (its "inferred" first
+    /// position) to its first reading, or an inferred drive's start to its end.
+    func unseen(_ positions: [Position]) -> [[CLLocationCoordinate2D]] {
+        if isInferred {
+            guard let a = startLatitude, let b = startLongitude, let c = endLatitude, let e = endLongitude else { return [] }
+            return [[.init(latitude: a, longitude: b), .init(latitude: c, longitude: e)]]
+        }
+        guard positions.count > 1, positions[0].source == .inferred else { return [] }
+        return [[positions[0].coordinate, positions[1].coordinate]]
+    }
+}
+
+extension Array where Element == Drive {
+    /// "≈" when any of these drives' energy is an estimate, for a total built from them.
+    var approx: String { contains { $0.energyEstimated && $0.energyUsedKwh != nil } ? "≈" : "" }
 }

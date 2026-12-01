@@ -1,6 +1,7 @@
 // POST /api/vehicles/refresh {vin}: Refresh now. Reads one of the signed-in person's cars straight
 // away instead of waiting for its next scheduled reading. Never wakes the car: an asleep car only
-// gets a connection check. At most one read per car every 30 seconds, since Tesla bills each.
+// gets a connection check, which is free. At most one read per car every 30 seconds, since Tesla
+// bills each reading of an awake car.
 
 import { lease, PollRun, type DueVehicle } from "../_lib/poller.js";
 import { adminClient, guarded, json, userFrom } from "../_lib/supabase.js";

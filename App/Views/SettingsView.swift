@@ -204,14 +204,23 @@ struct SettingsView: View {
     private func costSection(_ usage: UsageSummary) -> some View {
         Section {
             LabeledContent("Car readings", value: usage.dataRequests.formatted())
+            if let free = usage.freeRequests {
+                LabeledContent("Status checks (free)", value: free.formatted())
+            }
             LabeledContent("Wakes", value: usage.wakeRequests.formatted())
             LabeledContent("Commands", value: usage.commandRequests.formatted())
             LabeledContent("So far", value: Self.dollars(usage.estimatedCost))
+            if let after = usage.costAfterCredit {
+                LabeledContent("After the $10 credit", value: Self.dollars(after))
+            }
             LabeledContent("Month at this pace", value: Self.dollars(usage.projectedCost))
+            if let after = usage.projectionAfterCredit {
+                LabeledContent("At this pace, after the credit", value: Self.dollars(after))
+            }
         } header: {
             Text("Logging cost this month")
         } footer: {
-            Text("Tesla bills its API per request ($0.002 for each reading, $0.02 for a wake, $0.001 for each signed command message) and gives every developer account a $10 monthly credit. FZERO never wakes your car on its own, reads it often only while it drives or charges, and lets it sleep otherwise.")
+            Text("Tesla charges $0.002 for each reading, $0.02 for a wake and $0.001 for each signed command message; checking whether a car is asleep is free. Every developer account gets a $10 monthly credit, shared by all its cars. FZERO never wakes your car on its own, reads it often only while it drives or charges, and lets it sleep otherwise.")
         }
     }
 

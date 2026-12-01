@@ -7,20 +7,21 @@ import { Link } from "react-router";
 import { anyDoorOpen, anyTrunkOpen, chargeIsOpen, driveIsOpen, vehicleModelName, type Drive, type VehicleSnapshot } from "../core/models";
 import { api, type ChargingSiteSummary, type ReleaseNoteSummary } from "../data/api";
 import { batteryHealthPercent, weekStats } from "../data/analytics";
+import { byListedDesc, driveListedAt, driveRoute, typicalEfficiency, withShownEnergy } from "../data/drives";
 import { usePrefs } from "../data/prefs";
 import { distanceMeters } from "../core/geo";
 import { useLoad, useSource, type CarStatus } from "../data/source";
 import { BatteryBar, Button, ButtonLink, Empty, Notice, PageHead, Panel, Readout, StatTile, StateChip, type Tone } from "../ui/components";
 import { VehicleVisual } from "../ui/CarRender";
-import { compass, DASH, dayLabel, duration, Fmt, inAbout, time, updatedAgo } from "../ui/format";
-import { fenceMap, placeName } from "../ui/places";
+import { approx, compass, DASH, dayLabel, duration, efficiencyCoverage, Fmt, inAbout, time, updatedAgo } from "../ui/format";
+import { currencyOf, fenceMap, placeName } from "../ui/places";
 import { RouteMap } from "../ui/RouteMap";
 import { useSelectedVin } from "../ui/Shell";
 import { useNow } from "../ui/useNow";
 import { SessionCharts } from "./ChargeDetail";
 import { Controls } from "./Controls";
 import { WakeButton } from "./WakeButton";
-import { DriveRow, typicalEfficiency } from "./Drives";
+import { DriveRow } from "./Drives";
 
 const DAY = 86_400_000;
 
@@ -46,7 +47,9 @@ export function Car() {
       live?.id != null ? s.samples(live.id) : [],
       drive?.id != null ? s.positions(drive.id) : [],
     ]);
-    return { vehicle, status, drives, charges, live, drive, route, samples, fences: fenceMap(fences) };
+    // Energy only where it can be trusted (withShownEnergy), for the rows, the week and the yardstick.
+    const shown = drives.map((d) => withShownEnergy(d, vehicle?.efficiencyKwhPerKm));
+    return { vehicle, status, drives: shown, charges, live, drive, route, samples, fences: fenceMap(fences) };
   }, [vin]);
 
   if (!vin && !loading) {
@@ -73,10 +76,12 @@ export function Car() {
   const now = Date.now();
   const weekFrom = now - 7 * DAY;
   const week = weekStats(data.drives, data.charges, weekFrom);
-  const hasWeek = data.drives.some((d) => d.startDate >= weekFrom) || data.charges.some((c) => c.startDate >= weekFrom);
+  const hasWeek = data.drives.some((d) => driveListedAt(d) >= weekFrom) || data.charges.some((c) => c.startDate >= weekFrom);
   const health = batteryHealthPercent(data.charges, vehicle.efficiencyKwhPerKm ?? null);
-  const recent = [...data.drives].sort((a, b) => b.startDate - a.startDate).slice(0, 4);
+  const recent = [...data.drives].sort(byListedDesc).slice(0, 4);
   const typical = typicalEfficiency(data.drives);
+  // A drive first seen already moving: the stretch from where it was parked is dashed, not driven.
+  const liveRoute = data.drive ? driveRoute(data.drive, data.route) : { seen: data.route, unseen: [] };
   const open = snap ? openParts(snap) : null;
 
   return (
@@ -118,7 +123,7 @@ export function Car() {
             <div className="readouts" style={{ ["--cols" as string]: 3 }}>
               <Readout label="Added" value={`+${f.energyValue(live.energyAddedKwh)}`} unit="kWh" tone="charge" />
               <Readout label="Power" value={snap?.chargerPowerKw != null ? Math.round(snap.chargerPowerKw) : DASH} unit="kW" />
-              <Readout label="Cost so far" value={f.money(live.cost)} />
+              <Readout label="Cost so far" value={f.money(live.cost, currencyOf(live, data.fences))} />
             </div>
             <SessionChartsInline samples={data.samples} />
           </Panel>
@@ -126,7 +131,7 @@ export function Car() {
           <Panel flush title={driving ? `On the road${place ? ` · near ${place}` : ""}` : `Parked${place ? ` · ${place}` : ""}`}
             aside={data.drive?.id != null ? <Link to={`/drives/${data.drive.id}`}>This drive</Link> : undefined}>
             {/* A new car or a new drive gets a fresh map that follows it, even after a pan or zoom. */}
-            <RouteMap key={`${vehicle.vin}:${data.drive?.id ?? "parked"}`} positions={data.route.length > 1 ? data.route : undefined}
+            <RouteMap key={`${vehicle.vin}:${data.drive?.id ?? "parked"}`} positions={liveRoute.seen.length > 1 ? liveRoute.seen : undefined} unseen={liveRoute.unseen}
               markers={[{ lat: snap.latitude, lon: snap.longitude, kind: "car" }]} label={`${vehicle.displayName}'s location`} />
           </Panel>
         ) : (
@@ -147,12 +152,13 @@ export function Car() {
             {recent.length ? (
               <div className="rows">{recent.map((d) => <DriveRow key={d.id} drive={d} fences={data.fences} f={f} typical={typical} />)}</div>
             ) : (
-              <Empty glyph="driving" title="No drives this week">They'll appear here after the next drive.</Empty>
+              <Empty glyph="driving" title="No recent drives">They'll appear here after the next drive.</Empty>
             )}
           </Panel>
           <div className="tiles">
-            <StatTile label="This week" value={f.distanceValue(week.distanceKm, 0)} unit={f.distanceUnit} />
-            <StatTile label="Efficiency" value={f.efficiencyValue(week.efficiencyWhPerKm)} unit={f.efficiencyUnit} tone="charge" />
+            <StatTile label="Last 7 days" value={f.distanceValue(week.distanceKm, 0)} unit={f.distanceUnit} />
+            <StatTile label="Efficiency" value={approx(f.efficiencyValue(week.efficiencyWhPerKm), week.energyEstimated)} unit={f.efficiencyUnit} tone="charge"
+              note={efficiencyCoverage(f, week.energyDistanceKm, week.distanceKm, week.efficiencyWhPerKm)} />
             <StatTile label="Charged" value={f.energyValue(week.energyAddedKwh)} unit="kWh" />
             <StatTile label="Battery health" value={health != null ? health.toFixed(1) : DASH} unit={health != null ? "%" : undefined}
               note={health == null ? "Needs a few charges" : undefined} />
@@ -176,8 +182,9 @@ function Freshness({ status: s }: { status: CarStatus }) {
   return <span className="caption">{[updatedAgo(s.updatedAt, now), next].filter(Boolean).join(" · ")}</span>;
 }
 
-/** Reads the car now instead of at its next scheduled reading. One billed request; a sleeping car
- *  is never woken (TeslaLink only checks it's still asleep). */
+/** Reads the car now instead of at its next scheduled reading. A sleeping car only gets a free
+ *  status check (it's never woken); an awake one gets a billed reading ($0.002), then a few more
+ *  over the next 15 minutes. */
 function RefreshButton({ vin }: { vin: string }) {
   const source = useSource();
   const [busy, setBusy] = useState(false);
@@ -274,7 +281,8 @@ function RightNow({ snap, status, drive, f }: { snap: VehicleSnapshot; status: C
 }
 
 /** More from Tesla, on request: Superchargers near the car with their free stalls, and the release
- *  notes of its software. Each is one billed request, and needs the car awake (it's never woken). */
+ *  notes of its software. Nearby chargers is one billed request ($0.002); release notes are free.
+ *  Both need the car awake (it's never woken). */
 function FromTesla({ vin, awake, f }: { vin: string; awake: boolean; f: Fmt }) {
   const [sites, setSites] = useState<ChargingSiteSummary[] | null>(null);
   const [notes, setNotes] = useState<ReleaseNoteSummary[] | null>(null);

@@ -49,10 +49,11 @@ struct StatsView: View {
     var body: some View {
         let f = Fmt(model.settings.units)
         let sameCar = loadedVIN == model.selectedVehicle?.vin
-        let drives = sameCar ? self.drives : []
+        let drives = (sameCar ? self.drives : [])
+            .map { $0.withShownEnergy(learnedKwhPerKm: vehicle?.efficiencyKwhPerKm, fromServer: !model.isDemo) }
         let charges = sameCar ? self.charges : []
         let states = sameCar ? self.states : []
-        let inPeriod = drives.filter { $0.startDate >= period.start && !$0.isOpen }
+        let inPeriod = drives.filter { $0.listedAt >= period.start && !$0.isOpen }
         let chargesInPeriod = charges.filter { $0.startDate >= period.start && !$0.isOpen }
         let priced = chargesInPeriod.contains { $0.cost != nil }
         let stats = PeriodStats(drives: inPeriod, charges: chargesInPeriod)
@@ -75,7 +76,8 @@ struct StatsView: View {
                         StatTile(title: "Distance", value: f.distance(stats.distanceKm, digits: 0))
                         StatTile(title: "Drives", value: "\(stats.driveCount)")
                         StatTile(title: "Time driving", value: f.duration(minutes: stats.drivingHours * 60))
-                        StatTile(title: "Efficiency", value: f.efficiency(whPerKm: stats.efficiencyWhPerKm), tone: TL.Palette.charge)
+                        StatTile(title: "Efficiency", value: stats.efficiencyWhPerKm.map { inPeriod.approx + f.efficiency(whPerKm: $0) } ?? "–",
+                                 tone: TL.Palette.charge)
                         StatTile(title: "Energy charged", value: f.energy(stats.energyAddedKwh))
                         NoteTile(title: "Charging cost", value: priced ? f.money(stats.chargeCost) : "–",
                                  note: priced ? nil : "Set prices on your places")
@@ -86,7 +88,7 @@ struct StatsView: View {
                     let byDay = period == .week || period == .month
                     let unit: Calendar.Component = byDay ? .day : .month
                     let buckets = Self.distanceBuckets(inPeriod, unit: unit,
-                                                       from: period == .all ? (drives.map(\.startDate).min() ?? Date()) : period.start, f: f)
+                                                       from: period == .all ? (drives.map(\.listedAt).min() ?? Date()) : period.start, f: f)
                     let current = Calendar.current.dateInterval(of: unit, for: Date())?.start
                     Card(title: "Distance by \(byDay ? "day" : "month")",
                          aside: AnyView(ChartUnit(text: buckets.isEmpty ? f.distanceUnit : "avg \(Int((buckets.map(\.km).reduce(0, +) / Double(buckets.count)).rounded())) \(f.distanceUnit)"))) {
@@ -105,7 +107,7 @@ struct StatsView: View {
                         .frame(height: 160)
                     }
 
-                    let effPoints = inPeriod.filter { $0.efficiencyWhPerKm != nil && $0.outsideTempAvgC != nil && ($0.distanceKm ?? 0) >= 1 }
+                    let effPoints = inPeriod.filter { $0.shownEfficiencyWhPerKm != nil && $0.outsideTempAvgC != nil }
                     if effPoints.count < 3 {
                         Card(title: "Efficiency vs temperature", lightbar: false) {
                             EmptyNote(symbol: "thermometer.medium", title: "Not enough drives yet",
@@ -220,7 +222,7 @@ struct StatsView: View {
         let cal = Calendar.current
         var totals: [Date: Double] = [:]
         for d in drives {
-            let key = cal.dateInterval(of: unit, for: d.startDate)?.start ?? d.startDate
+            let key = cal.dateInterval(of: unit, for: d.listedAt)?.start ?? d.listedAt
             totals[key, default: 0] += d.distanceKm ?? 0
         }
         var out: [(date: Date, km: Double)] = []

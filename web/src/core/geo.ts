@@ -19,9 +19,10 @@ export function pathLengthKm(points: { lat: number; lon: number }[]): number {
   return total / 1000;
 }
 
-/** Ascent/descent with a dead-band so GPS altitude noise doesn't accumulate. */
-export function elevationChange(elevations: number[], threshold = 3): { ascent: number; descent: number } {
-  if (elevations.length === 0) return { ascent: 0, descent: 0 };
+/** Ascent/descent with a dead-band so GPS altitude noise doesn't accumulate. null with fewer than
+ *  two readings: unknown, not flat (the Fleet API reports no elevation at all). */
+export function elevationChange(elevations: number[], threshold = 3): { ascent: number; descent: number } | null {
+  if (elevations.length < 2) return null;
   let anchor = elevations[0], up = 0, down = 0;
   for (const e of elevations.slice(1)) {
     const delta = e - anchor;

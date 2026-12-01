@@ -4,6 +4,7 @@
 import type {
   ChargeSample, ChargeSession, Drive, Geofence, Millis, Position, RecordID, SoftwareUpdate, StateKind, StateRecord, Vehicle,
 } from "./models.js";
+import { restatedDriveEnergy } from "./summarizers.js";
 
 export interface Range { from?: Millis; to?: Millis; limit?: number }
 
@@ -21,6 +22,12 @@ export interface LogStore {
   /** Closed drives with coordinates but no street address yet (newest first). */
   drivesMissingAddresses(limit?: number): Promise<Drive[]>;
   deleteDrive(id: RecordID): Promise<void>;
+  /** Restates the energy of every closed, followed drive of a car for a new consumption figure
+   *  (rated range lost × kwhPerKm; null under a kilometre or without range lost), by
+   *  restatedDriveEnergy: a drive found already moving is summarized again from its readings, so
+   *  one whose start couldn't be worked out keeps no energy, and one whose start was worked out
+   *  stays an estimate. */
+  recomputeDriveEnergy(vin: string, kwhPerKm: number, estimated: boolean): Promise<void>;
 
   insertPositions(ps: Position[]): Promise<void>;
   /** Oldest first. */
@@ -101,6 +108,13 @@ export class MemoryLogStore implements LogStore {
   async deleteDrive(id: RecordID) {
     this.drivesByID.delete(id);
     this.positionList = this.positionList.map((p) => (p.driveID === id ? { ...p, driveID: null } : p));
+  }
+
+  async recomputeDriveEnergy(vin: string, kwhPerKm: number, estimated: boolean) {
+    for (const d of this.drivesByID.values()) {
+      if (d.vin !== vin || d.endDate == null || d.isInferred) continue;
+      Object.assign(d, restatedDriveEnergy(d, d.startEstimated ? await this.positions(d.id!) : [], { kwhPerKm, estimated }));
+    }
   }
 
   async insertPositions(ps: Position[]) { for (const p of ps) this.positionList.push({ ...copy(p), id: this.id() }); }

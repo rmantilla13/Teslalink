@@ -42,6 +42,9 @@ export interface DriveRow {
   speed_max_kmh: number | null; power_max_kw: number | null; power_min_kw: number | null; ascent_m: number | null; descent_m: number | null;
   outside_temp_avg_c: number | null; inside_temp_avg_c: number | null; energy_used_kwh: number | null; is_inferred: boolean;
   route_preview: { lat: number; lon: number }[] | null;
+  // From 20261201120000_drive_tracking.sql. Optional: a database without that migration has no
+  // such columns, and older rows read as false (the columns default to false).
+  start_estimated?: boolean | null; energy_estimated?: boolean | null;
 }
 
 export const driveFromRow = (r: DriveRow, vin: string): Drive => ({
@@ -52,6 +55,7 @@ export const driveFromRow = (r: DriveRow, vin: string): Drive => ({
   startBatteryLevel: r.start_battery_level, endBatteryLevel: r.end_battery_level, startRatedRangeKm: r.start_rated_range_km, endRatedRangeKm: r.end_rated_range_km,
   speedMaxKmh: r.speed_max_kmh, powerMaxKw: r.power_max_kw, powerMinKw: r.power_min_kw, ascentM: r.ascent_m, descentM: r.descent_m,
   outsideTempAvgC: r.outside_temp_avg_c, insideTempAvgC: r.inside_temp_avg_c, energyUsedKwh: r.energy_used_kwh, isInferred: r.is_inferred,
+  startEstimated: r.start_estimated ?? false, energyEstimated: r.energy_estimated ?? false,
   routePreview: r.route_preview,
 });
 
@@ -67,6 +71,7 @@ export const driveToRow = (d: Drive, userId: string, vehicleId: number): Omit<Dr
   start_battery_level: d.startBatteryLevel ?? null, end_battery_level: d.endBatteryLevel ?? null, start_rated_range_km: d.startRatedRangeKm ?? null, end_rated_range_km: d.endRatedRangeKm ?? null,
   speed_max_kmh: d.speedMaxKmh ?? null, power_max_kw: d.powerMaxKw ?? null, power_min_kw: d.powerMinKw ?? null, ascent_m: d.ascentM ?? null, descent_m: d.descentM ?? null,
   outside_temp_avg_c: d.outsideTempAvgC ?? null, inside_temp_avg_c: d.insideTempAvgC ?? null, energy_used_kwh: d.energyUsedKwh ?? null, is_inferred: d.isInferred,
+  start_estimated: d.startEstimated ?? false, energy_estimated: d.energyEstimated ?? false,
   route_preview: d.routePreview ?? null,
 });
 

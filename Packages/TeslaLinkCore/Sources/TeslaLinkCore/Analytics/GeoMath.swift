@@ -21,7 +21,8 @@ public enum GeoMath {
         return total / 1000
     }
 
-    /// Ascent/descent with a dead-band so GPS altitude noise doesn't accumulate.
+    /// Ascent/descent with a dead-band so GPS altitude noise doesn't accumulate. Zero with fewer
+    /// than two readings; callers that store it treat that as unknown (see `DriveSummarizer`).
     public static func elevationChange(_ elevations: [Double], threshold: Double = 3) -> (ascent: Double, descent: Double) {
         guard var anchor = elevations.first else { return (0, 0) }
         var up = 0.0, down = 0.0

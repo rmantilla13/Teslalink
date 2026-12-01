@@ -5,17 +5,22 @@ import Foundation
 /// Idea (same as TeslaMate's): the car's "rated range" is just battery energy divided by a
 /// fixed factor. For every clean AC charge, energy_added / rated_range_added gives that factor.
 /// Round it and take the most common value; require more agreement at finer precision.
+/// Same rules as `estimateEfficiency` in web/src/core/analytics.ts.
 public enum EfficiencyEstimator {
     public static let passes: [(decimals: Int, minCount: Int)] = [(5, 8), (4, 5), (3, 3), (2, 2)]
+    /// A charge's readings must cover at least this many percent below 95% to give a ratio.
+    static let minSocSpan = 10
+    /// Above this the car tapers and balances the pack, so energy added stops tracking range added.
+    static let maxSoc = 95
 
+    /// Judges every charge by its session totals.
     public static func estimate(from charges: [ChargeSession]) -> (kwhPerKm: Double, confirmations: Int)? {
-        let ratios = charges.compactMap { c -> Double? in
-            guard let m = c.durationMin, m > 10,
-                  let end = c.endBatteryLevel, end <= 95,
-                  let e = c.energyAddedKwh, e > 0,
-                  let a = c.startRatedRangeKm, let b = c.endRatedRangeKm, b - a > 0 else { return nil }
-            return e / (b - a)
-        }
+        estimate(from: charges, samples: [:])
+    }
+
+    /// `samples` holds each charge's readings by session id; a charge without any is judged by its totals.
+    public static func estimate(from charges: [ChargeSession], samples: [RecordID: [ChargeSample]]) -> (kwhPerKm: Double, confirmations: Int)? {
+        let ratios = charges.compactMap { c in ratio(c, samples: c.id.flatMap { samples[$0] } ?? []) }
         for pass in passes {
             let scale = pow(10, Double(pass.decimals))
             var counts: [Double: Int] = [:]
@@ -26,6 +31,38 @@ public enum EfficiencyEstimator {
             }
         }
         return nil
+    }
+
+    /// Energy added per rated km gained over one charge: from its readings when there are any, from
+    /// the first reading to the last one at or below 95%; from the session's own totals otherwise.
+    /// DC fast charges are left out: their losses and the pack's heating skew the ratio.
+    public static func ratio(_ c: ChargeSession, samples: [ChargeSample] = []) -> Double? {
+        guard !c.isDCFast else { return nil }
+        if samples.count >= 2 {
+            let usable = samples.sorted { $0.timestamp < $1.timestamp }
+                .filter { $0.batteryLevel != nil && $0.ratedRangeKm != nil && $0.chargeEnergyAddedKwh != nil }
+            guard let lastIdx = usable.lastIndex(where: { $0.batteryLevel! <= maxSoc }), lastIdx >= 1 else { return nil }
+            let first = usable[0], last = usable[lastIdx]
+            let gained = last.ratedRangeKm! - first.ratedRangeKm!
+            let added = counterIncrease(usable[...lastIdx].map { $0.chargeEnergyAddedKwh! })
+            guard last.batteryLevel! - first.batteryLevel! >= minSocSpan, gained > 0, added > 0 else { return nil }
+            return added / gained
+        }
+        guard let m = c.durationMin, m > 10,
+              let end = c.endBatteryLevel, end <= maxSoc,
+              let e = c.energyAddedKwh, e > 0,
+              let a = c.startRatedRangeKm, let b = c.endRatedRangeKm, b - a > 0 else { return nil }
+        return e / (b - a)
+    }
+
+    /// The charge-energy counter's total growth over a run of readings. The counter only grows
+    /// within a session; a drop means it started again from zero, so its new value was all added
+    /// since. A drop to zero adds nothing, which covers the reset after unplugging.
+    public static func counterIncrease(_ values: [Double]) -> Double {
+        guard values.count > 1 else { return 0 }
+        var total = 0.0
+        for i in 1..<values.count { total += values[i] >= values[i - 1] ? values[i] - values[i - 1] : values[i] }
+        return total
     }
 }
 
@@ -48,10 +85,13 @@ public enum DegradationEstimator {
     }
 
     /// Percent of original range remaining, comparing the median of the first and last few points.
+    /// The two windows never share a point (with a short history they'd compare a charge with
+    /// itself), and it takes four points to say anything.
     public static func healthPercent(_ series: [Point], window: Int = 5) -> Double? {
-        guard series.count >= 2 else { return nil }
-        let first = median(series.prefix(window).map(\.rangeAt100Km))
-        let last = median(series.suffix(window).map(\.rangeAt100Km))
+        guard series.count >= 4 else { return nil }
+        let w = min(window, series.count / 2)
+        let first = median(series.prefix(w).map(\.rangeAt100Km))
+        let last = median(series.suffix(w).map(\.rangeAt100Km))
         guard let first, let last, first > 0 else { return nil }
         return min(100, last / first * 100)
     }
@@ -64,7 +104,7 @@ public struct ParkingPeriod: Sendable, Equatable {
     public var rangeLostKm: Double
     public var socLost: Int
     public var energyLostKwh: Double?
-    /// Fraction of the period the car was asleep (0...1), if known.
+    /// Fraction of the period the car was asleep (0...1); nil when no state record covers any of it.
     public var asleepFraction: Double?
 
     public var hours: Double { end.timeIntervalSince(start) / 3600 }
@@ -73,9 +113,11 @@ public struct ParkingPeriod: Sendable, Equatable {
 }
 
 public enum VampireDrainAnalyzer {
-    /// Builds parking periods from the gaps between activities (drive or charge).
+    /// Builds parking periods from the gaps between activities (drive or charge). Stops shorter
+    /// than `minHours` are left out: three hours, like the site, so a quick errand's few km of
+    /// rounding doesn't read as drain.
     public static func periods(drives: [Drive], charges: [ChargeSession], states: [StateRecord] = [],
-                               efficiencyKwhPerKm: Double?, minHours: Double = 1) -> [ParkingPeriod] {
+                               efficiencyKwhPerKm: Double?, minHours: Double = 3) -> [ParkingPeriod] {
         struct Edge { var start: Date; var end: Date; var startRange: Double?; var endRange: Double?; var startSoc: Int?; var endSoc: Int? }
         let edges: [Edge] =
             drives.compactMap { d in d.endDate.map { Edge(start: d.startDate, end: $0, startRange: d.startRatedRangeKm, endRange: d.endRatedRangeKm, startSoc: d.startBatteryLevel, endSoc: d.endBatteryLevel) } } +
@@ -90,15 +132,22 @@ public enum VampireDrainAnalyzer {
             guard hours >= minHours, let r0 = a.endRange, let r1 = b.startRange, let s0 = a.endSoc, let s1 = b.startSoc else { continue }
             let lost = max(0, r0 - r1)
             let asleep = asleepSeconds(states, from: a.end, to: b.start) / (hours * 3600)
+            // Unknown, not "kept awake", when no state record covers any of the stop (older
+            // history has none).
+            let known = coveredSeconds(states, from: a.end, to: b.start) > 0
             out.append(ParkingPeriod(start: a.end, end: b.start, rangeLostKm: lost, socLost: max(0, s0 - s1),
                                      energyLostKwh: efficiencyKwhPerKm.map { lost * $0 },
-                                     asleepFraction: states.isEmpty ? nil : asleep))
+                                     asleepFraction: known ? asleep : nil))
         }
         return out
     }
 
     static func asleepSeconds(_ states: [StateRecord], from: Date, to: Date) -> Double {
-        states.filter { $0.kind == .asleep || $0.kind == .offline }.reduce(0) { sum, s in
+        coveredSeconds(states.filter { $0.kind == .asleep || $0.kind == .offline }, from: from, to: to)
+    }
+
+    static func coveredSeconds(_ states: [StateRecord], from: Date, to: Date) -> Double {
+        states.reduce(0) { sum, s in
             let start = max(s.startDate, from), end = min(s.endDate ?? to, to)
             return sum + max(0, end.timeIntervalSince(start))
         }
@@ -113,6 +162,10 @@ public enum GapReconciler {
         case missedCharge(ChargeSession)
     }
 
+    // The server's reconcileGap (web/src/core/analytics.ts) has moved on: it folds a drive first
+    // seen moving into that drive, and gives a missed drive no duration or energy. This one only
+    // feeds the demo engine, so it keeps the older rules; an inferred drive is left out of
+    // driving time, efficiency and average speed either way.
     public static func reconcile(from a: VehicleSnapshot, to b: VehicleSnapshot, minDistanceKm: Double = 0.2) -> [Finding] {
         var out: [Finding] = []
         if let o0 = a.odometerKm, let o1 = b.odometerKm, o1 - o0 >= minDistanceKm {
@@ -146,15 +199,24 @@ public enum GapReconciler {
 
 public struct PeriodStats: Sendable, Equatable {
     public var driveCount = 0
+    /// Every drive, inferred ones included: the odometer moved that far.
     public var distanceKm = 0.0
+    /// Followed drives only: an inferred drive's time is a window, not time behind the wheel.
     public var drivingHours = 0.0
     public var energyUsedKwh = 0.0
     public var chargeCount = 0
     public var energyAddedKwh = 0.0
     public var chargeCost = 0.0
     public var dcFastShare: Double?
+    /// The distance `efficiencyWhPerKm` covers: followed drives of a kilometre or more with an
+    /// energy figure. Shows how much of the period the efficiency speaks for.
+    public var energyDistanceKm = 0.0
+    /// The energy those drives used.
+    public var measuredEnergyKwh = 0.0
 
-    public var efficiencyWhPerKm: Double? { distanceKm > 1 ? energyUsedKwh * 1000 / distanceKm : nil }
+    /// Only drives with their own energy count, so drives without a figure don't dilute it with
+    /// distance and no energy.
+    public var efficiencyWhPerKm: Double? { energyDistanceKm >= 1 ? measuredEnergyKwh * 1000 / energyDistanceKm : nil }
     public var costPerKm: Double? { distanceKm > 1 && chargeCost > 0 ? chargeCost / distanceKm : nil }
 
     public init() {}
@@ -163,8 +225,12 @@ public struct PeriodStats: Sendable, Equatable {
         for d in drives {
             driveCount += 1
             distanceKm += d.distanceKm ?? 0
-            drivingHours += (d.durationMin ?? 0) / 60
+            if !d.isInferred { drivingHours += (d.durationMin ?? 0) / 60 }
             energyUsedKwh += d.energyUsedKwh ?? 0
+            if let e = d.energyUsedKwh, !d.isInferred, let km = d.distanceKm, km >= 1 {
+                measuredEnergyKwh += e
+                energyDistanceKm += km
+            }
         }
         var dc = 0.0
         for c in charges {

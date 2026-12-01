@@ -8,14 +8,10 @@ import { useLoad } from "../data/source";
 import { Empty, PageHead, Panel, StatTile, StateChip } from "../ui/components";
 import { Glyph } from "../ui/Glyph";
 import { dayLabel, duration, Fmt, time } from "../ui/format";
-import { fenceMap, placeName } from "../ui/places";
+import { currencyFor, currencyOf, fenceMap, placeName } from "../ui/places";
 import { useSelectedVin } from "../ui/Shell";
 
 const DAY = 86_400_000;
-
-export function currencyOf(c: ChargeSession, fences: Map<RecordID, Geofence>): string {
-  return (c.geofenceID != null ? fences.get(c.geofenceID)?.tariff?.currencyCode : undefined) ?? "USD";
-}
 
 export function Charging() {
   const { vin } = useSelectedVin();
@@ -38,7 +34,7 @@ export function Charging() {
   const kwh = month.reduce((s, c) => s + (c.energyAddedKwh ?? 0), 0);
   const cost = month.reduce((s, c) => s + (c.cost ?? 0), 0);
   const dcShare = kwh > 0 ? month.filter(chargeIsDCFast).reduce((s, c) => s + (c.energyAddedKwh ?? 0), 0) / kwh : null;
-  const currency = month.find((c) => c.cost != null) ? currencyOf(month.find((c) => c.cost != null)!, data.fences) : "USD";
+  const currency = currencyFor(month, data.fences);
 
   const groups = new Map<string, ChargeSession[]>();
   for (const c of charges.filter((c) => !chargeIsOpen(c))) {

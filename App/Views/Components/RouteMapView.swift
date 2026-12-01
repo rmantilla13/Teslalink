@@ -43,6 +43,9 @@ struct RouteMapView: View {
     var positions: [Position] = []
     /// A drive's simplified route, drawn plain when there are no positions.
     var route: [RoutePoint] = []
+    /// Stretches the car didn't report, drawn dashed and muted: from where a drive first seen
+    /// moving was last parked to its first reading, or an inferred drive's before and after.
+    var unseen: [[CLLocationCoordinate2D]] = []
     var marks: [MapMark] = []
     /// Colour the route by a reading (edge-strong → ion → lightbar), or nil for a plain ion line.
     var coloring: RouteColoring? = .speed
@@ -83,6 +86,10 @@ struct RouteMapView: View {
     private var map: some View {
         let coords = coordinates
         return Map(position: $camera) {
+            ForEach(Array(unseen.enumerated()), id: \.offset) { _, line in
+                MapPolyline(coordinates: line)
+                    .stroke(TL.Palette.inkMuted.opacity(0.8), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [5, 6]))
+            }
             if coords.count > 1 {
                 MapPolyline(coordinates: coords)
                     .stroke(TL.Palette.ion.opacity(0.22), style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
@@ -159,17 +166,18 @@ struct RouteMapView: View {
         var first: [Double]
         var last: [Double]
         var marks: [MapMark]
+        var unseen: Int
     }
 
     private var fitKey: FitKey {
         let c = coordinates
         return FitKey(count: c.count, first: c.first.map { [$0.latitude, $0.longitude] } ?? [],
-                      last: c.last.map { [$0.latitude, $0.longitude] } ?? [], marks: marks)
+                      last: c.last.map { [$0.latitude, $0.longitude] } ?? [], marks: marks, unseen: unseen.count)
     }
 
     /// The route and markers with some room around them; about 700 m across for a single point.
     private var fitted: MapCameraPosition {
-        let points = coordinates + marks.map(\.coordinate)
+        let points = coordinates + unseen.flatMap { $0 } + marks.map(\.coordinate)
         guard let minLat = points.map(\.latitude).min(), let maxLat = points.map(\.latitude).max(),
               let minLon = points.map(\.longitude).min(), let maxLon = points.map(\.longitude).max() else { return .automatic }
         let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2)

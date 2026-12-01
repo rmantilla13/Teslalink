@@ -10,6 +10,10 @@ extension FleetAPIClient: VehicleDataSource {}
 
 /// Runs the state machine for one car against a data source and writes the log.
 ///
+/// Only the demo runs it now; the server's logger (web/src/core/logger.ts) writes the real log
+/// and has diverged on purpose (estimated drive starts, a model's typical consumption until the
+/// car learns its own, the estimate read from charge samples). This one keeps the older rules.
+///
 /// iOS decides when the app may run, so this is designed to be "ticked": call `poll()`
 /// whenever you get execution time (foreground timer, background refresh, location wake)
 /// and it does the right next request, then tells you when it would like to run again.

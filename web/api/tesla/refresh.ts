@@ -1,5 +1,6 @@
 // POST /api/tesla/refresh {accountId}: asks Tesla for the account's cars again and adds new ones
-// (a car bought after linking, or after Tesla couldn't list them at sign-in). One billed request.
+// (a car bought after linking, or after Tesla couldn't list them at sign-in). One request, the
+// vehicle list, which Tesla doesn't charge for.
 
 import { REGION_NAME, type FleetRegion } from "../../src/core/fleet/accounts.js";
 import { FleetClient } from "../../src/core/fleet/client.js";

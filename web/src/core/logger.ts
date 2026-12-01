@@ -4,12 +4,12 @@
 // would like to run again. Its whole memory round-trips through the store, so every cron run can
 // build a fresh logger, restore, poll and save.
 
-import { estimateEfficiency, reconcileGap } from "./analytics.js";
+import { estimateEfficiency, modelDefaultKwhPerKm, reconcileGap } from "./analytics.js";
 import { nearestGeofence } from "./geo.js";
-import type { ChargeSample, ChargeSession, Drive, Millis, OnlineState, Position, VehicleSnapshot } from "./models.js";
+import { hasPosition, type ChargeSample, type ChargeSession, type Drive, type Millis, type OnlineState, type Position, type RecordID, type VehicleSnapshot } from "./models.js";
 import { DEFAULT_SETTINGS, VehicleStateMachine, type LoggerEffect, type LoggerEvent, type LoggerSettings, type LoggerState, type MachineState, type PollPlan, type SleepBlocker } from "./stateMachine.js";
 import type { LogStore } from "./store.js";
-import { summarizeCharge, summarizeDrive } from "./summarizers.js";
+import { summarizeCharge, summarizeDrive, type DriveConsumption } from "./summarizers.js";
 
 /** Anything that can answer "how's the car?": the Fleet API today, Fleet Telemetry tomorrow, a
  *  simulated car in the tests. Errors carrying code "vehicle_unavailable" mean the car fell asleep or went offline;
@@ -31,6 +31,12 @@ const FATAL_CODES = new Set(["token_expired", "not_registered_in_region", "wrong
 
 /** How many leftover open drives (and charges) one opening closes at most. */
 const STRAY_LIMIT = 20;
+
+/** How many recent AC charges the consumption estimate reads: plenty for its agreement passes,
+ *  few enough that reading their samples stays quick inside a cron run. */
+const EFFICIENCY_CHARGES = 40;
+/** A charge that gained fewer percent than this can't give a ratio from its readings. */
+const EFFICIENCY_MIN_GAIN = 10;
 
 export interface LoggerCheckpoint {
   machine: MachineState;
@@ -140,6 +146,15 @@ export class VehicleLogger {
     this.dueAtMs = Math.min(this.dueAtMs, at);
   }
 
+  /** Hands one event straight to the machine, as if a request had just returned it: readings
+   *  pushed by a streaming source, or a recorded history replayed in the tests. The schedule
+   *  (dueAt) is left alone. */
+  async ingest(event: LoggerEvent) {
+    if (event.kind === "vehicleData") this.latest = event.snapshot;
+    await this.apply(this.machine.handle(event));
+    await this.saveCheckpoint();
+  }
+
   /** Performs the next request if it's due (or forced); returns the plan for the one after. */
   async poll(now: Millis = Date.now(), force = false): Promise<PollPlan> {
     if (!force && now < this.dueAtMs) return this.machine.nextPoll;
@@ -177,7 +192,8 @@ export class VehicleLogger {
     }
     await this.apply(this.machine.handle(event));
     // Tesla lists the car as online but its data just didn't come (still connecting, a weak
-    // signal): don't ask again straight away, or the two billed requests repeat back to back.
+    // signal): don't ask again straight away, or the billed vehicle_data (a 408 below 500 is still
+    // billed) and the free status check after it repeat back to back.
     if (fellBack && this.machine.nextPoll.request === "vehicleData") wait = Math.max(wait ?? 0, this.machine.settings.retryInterval);
     // Rate limited: respect the server's Retry-After.
     this.dueAtMs = now + Math.max(wait ?? 0, this.machine.nextPoll.after) * 1000;
@@ -202,7 +218,16 @@ export class VehicleLogger {
     return nearestGeofence(await this.store.geofences(), lat, lon)?.id ?? null;
   }
 
-  private async efficiency() { return (await this.store.vehicle(this.vin))?.efficiencyKwhPerKm ?? null; }
+  /** What a rated km is worth for this car: its own figure once charges have taught it one, else
+   *  the typical figure for its model and trim (an estimate). The trim comes from the latest
+   *  reading's config, since the stored vehicle config doesn't keep it. The default is never
+   *  saved as the car's own. */
+  private async consumption(): Promise<DriveConsumption | null> {
+    const learned = (await this.store.vehicle(this.vin))?.efficiencyKwhPerKm;
+    if (learned != null) return { kwhPerKm: learned, estimated: false };
+    const k = modelDefaultKwhPerKm(this.latest?.config ?? this.machine.lastSnapshot?.config);
+    return k != null ? { kwhPerKm: k, estimated: true } : null;
+  }
 
   private async tariffFor(c: ChargeSession) {
     if (c.geofenceID == null) return null;
@@ -217,12 +242,25 @@ export class VehicleLogger {
         return;
 
       case "startDrive": {
-        const s = effect.snapshot;
-        await store.saveDrive({
-          vin, startDate: s.timestamp, isInferred: false, startLatitude: s.latitude, startLongitude: s.longitude,
-          startOdometerKm: s.odometerKm, startBatteryLevel: s.batteryLevel, startRatedRangeKm: s.ratedRangeKm,
-          startGeofenceID: await this.fenceID(s.latitude, s.longitude),
+        // A drive first seen already moving starts where the car was last parked, at the estimated
+        // departure; that reading's battery counts only while it's fresh.
+        const origin = effect.origin ?? null;
+        const from = origin?.snapshot ?? effect.snapshot;
+        const keepBattery = origin == null || origin.fresh;
+        const d = await store.saveDrive({
+          vin, startDate: origin?.estStart ?? from.timestamp, isInferred: false, startEstimated: origin != null,
+          startLatitude: from.latitude, startLongitude: from.longitude, startOdometerKm: from.odometerKm,
+          startBatteryLevel: keepBattery ? from.batteryLevel : null, startRatedRangeKm: keepBattery ? from.ratedRangeKm : null,
+          startGeofenceID: await this.fenceID(from.latitude, from.longitude),
         });
+        if (origin && d.id != null && hasPosition(from)) {
+          await store.insertPositions([{
+            vin, driveID: d.id, timestamp: origin.estStart, latitude: from.latitude!, longitude: from.longitude!,
+            odometerKm: from.odometerKm ?? null, batteryLevel: keepBattery ? from.batteryLevel ?? null : null,
+            ratedRangeKm: keepBattery ? from.ratedRangeKm ?? null : null,
+            elevationM: null, speedKmh: null, powerKw: null, outsideTempC: null, insideTempC: null, source: "inferred",
+          }]);
+        }
         return;
       }
 
@@ -232,7 +270,7 @@ export class VehicleLogger {
         if (p) await store.insertPositions([p]);
         // Keep the open drive's running totals current for the live screens.
         if (open?.id != null) {
-          const d = summarizeDrive(open, await store.positions(open.id), await this.efficiency(), { closing: false });
+          const d = summarizeDrive(open, await store.positions(open.id), await this.consumption(), { closing: false });
           await store.saveDrive(d);
         }
         return;
@@ -242,7 +280,7 @@ export class VehicleLogger {
         const open = await store.openDrive(vin);
         if (open?.id == null) return;
         const positions = await store.positions(open.id);
-        let d: Drive = summarizeDrive({ ...open, endDate: effect.at }, positions, await this.efficiency());
+        let d: Drive = summarizeDrive({ ...open, endDate: effect.at }, positions, await this.consumption());
         if (positions.length < 2 || (d.distanceKm ?? 0) < 0.01) {
           await store.deleteDrive(open.id);
           return;
@@ -294,15 +332,13 @@ export class VehicleLogger {
       }
 
       case "reconcileGap": {
-        const eff = await this.efficiency();
-        for (const f of reconcileGap(effect.from, effect.to)) {
+        for (const f of reconcileGap(effect.from, effect.to, { windowStart: effect.windowStart, foldedAt: effect.foldedAt })) {
           if (f.kind === "missedDrive") {
+            // No energy: the range lost between the two readings includes however long the car
+            // sat parked, so it says nothing about the drive.
             const d = f.drive;
             d.startGeofenceID = await this.fenceID(d.startLatitude, d.startLongitude);
             d.endGeofenceID = await this.fenceID(d.endLatitude, d.endLongitude);
-            if (eff != null && d.startRatedRangeKm != null && d.endRatedRangeKm != null) {
-              d.energyUsedKwh = Math.max(0, (d.startRatedRangeKm - d.endRatedRangeKm) * eff);
-            }
             await store.saveDrive(d);
           } else {
             const c = f.charge;
@@ -316,9 +352,24 @@ export class VehicleLogger {
   }
 
   private async recalculateEfficiency() {
-    const estimate = estimateEfficiency(await this.store.charges(this.vin));
-    const v = await this.store.vehicle(this.vin);
+    const { store, vin } = this;
+    const recent = (await store.charges(vin)).filter((c) => c.id != null && c.endDate != null && c.fastChargerType == null).slice(0, EFFICIENCY_CHARGES);
+    const used: ChargeSession[] = [];
+    const samples = new Map<RecordID, ChargeSample[]>();
+    for (const c of recent) {
+      // A charge without readings (one inferred from a gap) is judged by its totals; one with
+      // readings by those, if it gained enough to give a ratio at all.
+      if (c.sampleCount > 0) {
+        if (c.startBatteryLevel != null && c.endBatteryLevel != null && c.endBatteryLevel - c.startBatteryLevel < EFFICIENCY_MIN_GAIN) continue;
+        samples.set(c.id!, await store.samples(c.id!));
+      }
+      used.push(c);
+    }
+    const estimate = estimateEfficiency(used, samples);
+    const v = await store.vehicle(vin);
     if (!estimate || !v || v.efficiencyKwhPerKm === estimate.kwhPerKm) return;
-    await this.store.upsertVehicle({ ...v, efficiencyKwhPerKm: estimate.kwhPerKm });
+    await store.upsertVehicle({ ...v, efficiencyKwhPerKm: estimate.kwhPerKm });
+    // Drives logged with the old figure (or a model's typical one) are restated with the new one.
+    await store.recomputeDriveEnergy(vin, estimate.kwhPerKm, false);
   }
 }

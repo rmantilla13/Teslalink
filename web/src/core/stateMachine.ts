@@ -5,7 +5,7 @@
 // Unlike the Swift struct, all of its memory is one plain object (`MachineState`), because on the
 // server every cron run rebuilds the machine from a checkpoint stored in the database.
 
-import { anyDoorOpen, anyTrunkOpen, chargingIsActive, hasPosition, shiftIsMoving, type Millis, type OnlineState, type StateKind, type VehicleSnapshot } from "./models.js";
+import { anyDoorOpen, anyTrunkOpen, chargingIsActive, hasPosition, snapshotIsMoving, type Millis, type OnlineState, type StateKind, type VehicleSnapshot } from "./models.js";
 
 /** Tunables. Defaults suit the Fleet API, which bills per request. Intervals are in seconds. */
 export interface LoggerSettings {
@@ -79,10 +79,23 @@ export type LoggerEvent =
 export type PollRequest = "vehicleData" | "statusOnly";
 export interface PollPlan { request: PollRequest; /** seconds */ after: number }
 
+/** Where a drive first seen already moving began: the last reading before it, when the car can
+ *  be shown to have stayed parked until shortly before (see foldWindowMs). */
+export interface DriveOrigin {
+  /** The last reading before the drive: its place and odometer are the drive's start. */
+  snapshot: VehicleSnapshot;
+  /** Estimated departure: the distance missed, at 40 km/h, back from the first moving reading,
+   *  but never before the car was last known to be parked. */
+  estStart: Millis;
+  /** The origin's battery and range still describe the start: it's under an hour old and
+   *  nothing was charged since. Otherwise the start values are extrapolated from the drive. */
+  fresh: boolean;
+}
+
 /** Side effects for the logger to apply to storage. */
 export type LoggerEffect =
   | { kind: "stateChanged"; state: StateKind; at: Millis }
-  | { kind: "startDrive"; snapshot: VehicleSnapshot }
+  | { kind: "startDrive"; snapshot: VehicleSnapshot; origin?: DriveOrigin | null }
   | { kind: "recordDrivePosition"; snapshot: VehicleSnapshot }
   | { kind: "finishDrive"; at: Millis }
   | { kind: "startCharge"; snapshot: VehicleSnapshot }
@@ -91,14 +104,21 @@ export type LoggerEffect =
   | { kind: "startUpdate"; version: string; at: Millis }
   | { kind: "finishUpdate"; at: Millis }
   | { kind: "recordParkedPosition"; snapshot: VehicleSnapshot }
-  | { kind: "reconcileGap"; from: VehicleSnapshot; to: VehicleSnapshot };
+  /** Two readings straddle time the logger didn't see. `windowStart` is when the car was last
+   *  known to be parked at `from` (it can be later than `from`, see lastNotOnlineAt).
+   *  `foldedAt` is set when the drive in the gap was folded into the drive starting at `to`: then
+   *  only a charge is looked for, ending before that drive's estimated start. */
+  | { kind: "reconcileGap"; from: VehicleSnapshot; to: VehicleSnapshot; windowStart?: Millis | null; foldedAt?: Millis | null };
 
-export type SleepBlocker = "userPresent" | "preconditioning" | "dogMode" | "sentryMode" | "downloadingUpdate" | "doorsOpen" | "trunkOpen" | "unlocked" | "powerUsage";
+// There's no "drawing power" blocker on purpose: a car right after a drive reports some power
+// (cabin and battery conditioning winding down), and treating that as a reason to stay awake kept
+// asking for vehicle_data every 15 minutes, which kept the car awake and hid short trips.
+export type SleepBlocker = "userPresent" | "preconditioning" | "dogMode" | "sentryMode" | "downloadingUpdate" | "doorsOpen" | "trunkOpen" | "unlocked";
 export const SLEEP_BLOCKER_LABEL: Record<SleepBlocker, string> = {
   userPresent: "Someone is in the car", preconditioning: "Preconditioning", dogMode: "Dog mode", sentryMode: "Sentry mode",
   downloadingUpdate: "Downloading update", doorsOpen: "A door is open", trunkOpen: "A trunk is open", unlocked: "Car is unlocked",
-  powerUsage: "Drawing power",
 };
+const isSleepBlocker = (x: unknown): x is SleepBlocker => typeof x === "string" && Object.hasOwn(SLEEP_BLOCKER_LABEL, x);
 
 /** Everything the machine remembers between events: serializable, restored on every cron run. */
 export interface MachineState {
@@ -109,12 +129,46 @@ export interface MachineState {
   sleepBlocker: SleepBlocker | null;
   lastParkedPosition: Millis | null;
   updateVersion: string | null;
+  /** The last status check that found the car asleep or offline (outside a drive). Taken as proof
+   *  the car was parked then: both cars logged so far report "offline", not "asleep", when they
+   *  sleep at home overnight, so offline has to count too. A car that's really driving through a
+   *  dead zone is "driving" here, and those checks don't count. Optional: older checkpoints
+   *  don't have it (missing means null). */
+  lastNotOnlineAt?: Millis | null;
+  /** When the current state's record began (the last stateChanged). A drive found already moving
+   *  is stamped "driving" from its estimated departure, but never before this, or the record it
+   *  closes would end before it began: a status check can move a suspended car to online after
+   *  the reading the drive folds back to. Optional: older checkpoints don't have it. */
+  stateSince?: Millis | null;
 }
 
 export const initialMachineState = (): MachineState => ({
   state: { tag: "start" }, nextPoll: { request: "statusOnly", after: 0 }, lastSnapshot: null, lastUsed: null,
-  sleepBlocker: null, lastParkedPosition: null, updateVersion: null,
+  sleepBlocker: null, lastParkedPosition: null, updateVersion: null, lastNotOnlineAt: null, stateSince: null,
 });
+
+/** The estimated speed of the part of a drive nobody saw: town driving, so a drive found moving
+ *  just after a reading is given a start close to that reading. */
+export const UNSEEN_DRIVE_KMH = 40;
+/** Odometer movement below this between two readings is rounding, not a drive. */
+const FOLD_MIN_KM = 0.05;
+/** A start reading older than this is too stale to stand for the drive's start battery. */
+const FRESH_ORIGIN_MS = 60 * 60_000;
+/** A parked reading that comes this long after the last moving one arrived late: the drive ended
+ *  earlier than the reading. */
+const LATE_PARK_MS = 5 * 60_000;
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const hoursToMs = (h: number) => h * 3_600_000;
+
+/** How long after the car was last known parked a drive found already moving still counts as
+ *  starting from there. It's the longest the logger can leave a parked car unread (the sleep-check
+ *  interval, the blocked-sleep interval, or the hands-off window plus a status check), plus ten
+ *  minutes of driving. Beyond it (the poller was down, say) the car could have been anywhere,
+ *  so the gap becomes an inferred drive instead. */
+export function foldWindowMs(s: LoggerSettings): number {
+  return Math.max(s.asleepInterval, s.blockedSleepInterval, s.suspendMinutes * 60 + s.statusInterval) * 1000 + 10 * 60_000;
+}
 
 export function sleepBlockerFor(s: VehicleSnapshot, settings: LoggerSettings): SleepBlocker | null {
   if (s.isUserPresent === true) return "userPresent";
@@ -125,7 +179,6 @@ export function sleepBlockerFor(s: VehicleSnapshot, settings: LoggerSettings): S
   if (anyDoorOpen(s.doorsOpen)) return "doorsOpen";
   if (anyTrunkOpen(s.doorsOpen)) return "trunkOpen";
   if (settings.requireLockedToSleep && s.locked === false) return "unlocked";
-  if (s.powerKw != null && s.powerKw > 0) return "powerUsage";
   return null;
 }
 
@@ -136,6 +189,11 @@ export class VehicleStateMachine {
   constructor(settings: LoggerSettings = DEFAULT_SETTINGS, restoring?: MachineState | null) {
     this.settings = settings;
     this.m = restoring ? structuredClone(restoring) : initialMachineState();
+    // Checkpoints written by older versions: fill in what they lack, and drop a blocker this
+    // version no longer has (its label would be missing).
+    this.m.lastNotOnlineAt ??= null;
+    this.m.stateSince ??= null;
+    if (this.m.sleepBlocker != null && !isSleepBlocker(this.m.sleepBlocker)) this.m.sleepBlocker = null;
   }
 
   get state(): LoggerState { return this.m.state; }
@@ -158,6 +216,12 @@ export class VehicleStateMachine {
   // MARK: Status (non-waking)
 
   private handleStatus(status: OnlineState, now: Millis): LoggerEffect[] {
+    const fx = this.handleStatusInner(status, now);
+    if (status !== "online" && this.m.state.tag !== "driving") this.m.lastNotOnlineAt = now;
+    return fx;
+  }
+
+  private handleStatusInner(status: OnlineState, now: Millis): LoggerEffect[] {
     const fx: LoggerEffect[] = [];
     const st = this.m.state;
     const plan = (request: PollRequest, after: number) => { this.m.nextPoll = { request, after }; };
@@ -180,7 +244,9 @@ export class VehicleStateMachine {
       if (st.tag === "asleep") {
         plan("statusOnly", this.settings.asleepInterval);
       } else {
-        fx.push(...this.closeOpenActivities(now), ...this.transition({ tag: "asleep" }, now));
+        // A car can't fall asleep mid-drive: a drive still open ended where it was last seen.
+        const at = st.tag === "driving" ? Math.min(now, this.m.lastSnapshot?.timestamp ?? now) : now;
+        fx.push(...this.closeOpenActivities(at), ...this.transition({ tag: "asleep" }, at));
         plan("statusOnly", this.settings.asleepInterval);
       }
     } else {
@@ -207,6 +273,7 @@ export class VehicleStateMachine {
     this.m.lastUsed = now;
     if (this.m.state.tag === "suspended") {
       this.m.state = { tag: "online" };
+      this.m.stateSince = now;
       this.m.nextPoll = { request: "vehicleData", after: 0 };
       return [{ kind: "stateChanged", state: "online", at: now }];
     }
@@ -228,9 +295,14 @@ export class VehicleStateMachine {
     const now = s.timestamp;
     const settings = this.settings;
     const prev = this.m.lastSnapshot;
+    const moving = snapshotIsMoving(s);
+    const wasDriving = this.m.state.tag === "driving";
+    // Found already moving: the drive began after the last reading, so it starts there (whatever
+    // the gap), not at this reading.
+    const origin = moving && !wasDriving && prev ? this.originFor(prev, s) : null;
 
-    if (prev && this.m.state.tag !== "driving" && now - prev.timestamp >= settings.gapReconcileMinutes * 60_000) {
-      fx.push({ kind: "reconcileGap", from: prev, to: s });
+    if (prev && !wasDriving && now - prev.timestamp >= settings.gapReconcileMinutes * 60_000) {
+      fx.push({ kind: "reconcileGap", from: prev, to: s, windowStart: this.parkedUntil(prev), foldedAt: origin?.estStart ?? null });
     }
 
     // 1. A software update installing
@@ -251,9 +323,14 @@ export class VehicleStateMachine {
     }
 
     // 2. Driving
-    if (shiftIsMoving(s.shiftState)) {
+    if (moving) {
       if (this.m.state.tag !== "driving") {
-        fx.push(...this.closeOpenActivities(now), { kind: "startDrive", snapshot: s }, ...this.transition({ tag: "driving" }, now));
+        // Driving from the estimated departure, like the drive itself (drive ends likewise use the
+        // estimated arrival), but not before the state being left began. An old checkpoint that
+        // doesn't know when that was keeps the reading's own time.
+        const since = this.m.stateSince;
+        const drivingFrom = origin ? (since != null ? Math.max(origin.estStart, since) : now) : now;
+        fx.push(...this.closeOpenActivities(origin?.estStart ?? now), { kind: "startDrive", snapshot: s, origin }, ...this.transition({ tag: "driving" }, drivingFrom));
       }
       fx.push({ kind: "recordDrivePosition", snapshot: s });
       this.m.lastUsed = now;
@@ -261,8 +338,13 @@ export class VehicleStateMachine {
       return fx;
     }
     if (this.m.state.tag === "driving") {
-      fx.push({ kind: "recordDrivePosition", snapshot: s }, { kind: "finishDrive", at: now }, ...this.transition({ tag: "online" }, now));
+      const at = this.arrivedAt(prev, s);
+      // The parked reading is the drive's last position (it has the final odometer), even when the
+      // drive is judged to have ended before it.
+      fx.push({ kind: "recordDrivePosition", snapshot: s }, { kind: "finishDrive", at }, ...this.transition({ tag: "online" }, at));
       this.m.lastUsed = now;
+      // ...and so it isn't stored a second time as a parked position below.
+      this.m.lastParkedPosition = now;
     }
 
     // 3. Charging
@@ -318,6 +400,36 @@ export class VehicleStateMachine {
 
   // MARK: Helpers
 
+  /** The last moment the car is known to have been parked where `prev` saw it: `prev` itself, or
+   *  a later status check that found it asleep or offline. */
+  private parkedUntil(prev: VehicleSnapshot): Millis {
+    const n = this.m.lastNotOnlineAt;
+    return n != null && n >= prev.timestamp ? n : prev.timestamp;
+  }
+
+  /** Where a drive found already moving at `s` began, when the car was shown to be parked at
+   *  `prev` recently enough (foldWindowMs) for nothing else to have happened in between. */
+  private originFor(prev: VehicleSnapshot, s: VehicleSnapshot): DriveOrigin | null {
+    if (prev.odometerKm == null || s.odometerKm == null) return null;
+    const gapKm = s.odometerKm - prev.odometerKm;
+    if (gapKm < FOLD_MIN_KM) return null;
+    const proof = this.parkedUntil(prev);
+    if (s.timestamp - proof > foldWindowMs(this.settings)) return null;
+    const estStart = clamp(s.timestamp - hoursToMs(gapKm / UNSEEN_DRIVE_KMH), proof, s.timestamp);
+    const charged = (s.batteryLevel != null && prev.batteryLevel != null && s.batteryLevel > prev.batteryLevel + 1) ||
+      (s.ratedRangeKm != null && prev.ratedRangeKm != null && s.ratedRangeKm > prev.ratedRangeKm + 3);
+    return { snapshot: prev, estStart, fresh: s.timestamp - prev.timestamp <= FRESH_ORIGIN_MS && !charged };
+  }
+
+  /** When a drive whose last moving reading was `prev` ended, judging by the parked reading `s`.
+   *  A parked reading that came late (more than 5 minutes after) gets an arrival time from the
+   *  distance still covered, at the same 40 km/h, instead of its own time. */
+  private arrivedAt(prev: VehicleSnapshot | null, s: VehicleSnapshot): Millis {
+    if (!prev || s.timestamp - prev.timestamp <= LATE_PARK_MS) return s.timestamp;
+    const km = prev.odometerKm != null && s.odometerKm != null ? Math.max(0, s.odometerKm - prev.odometerKm) : 0;
+    return clamp(prev.timestamp + hoursToMs(km / UNSEEN_DRIVE_KMH), prev.timestamp, s.timestamp);
+  }
+
   private closeOpenActivities(at: Millis): LoggerEffect[] {
     switch (this.m.state.tag) {
       case "driving": return [{ kind: "finishDrive", at }];
@@ -331,6 +443,8 @@ export class VehicleStateMachine {
     const oldKind = stateKind(this.m.state);
     this.m.state = next;
     const k = stateKind(next);
-    return k == null || k === oldKind ? [] : [{ kind: "stateChanged", state: k, at }];
+    if (k == null || k === oldKind) return [];
+    this.m.stateSince = at;
+    return [{ kind: "stateChanged", state: k, at }];
   }
 }

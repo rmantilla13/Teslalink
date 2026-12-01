@@ -150,6 +150,12 @@ public struct ServerDriveRow: Codable, Sendable, Equatable, Identifiable {
     public var insideTempAvgC: Double?
     public var energyUsedKwh: Double?
     public var isInferred: Bool
+    /// `start_estimated` (20261201120000_drive_tracking.sql): first seen already moving, so the
+    /// start was filled in from the last parked reading. Missing (before that migration) reads false.
+    public var startEstimated: Bool = false
+    /// `energy_estimated`: the energy figure rests on a model's typical consumption or an
+    /// extrapolated start reading. Missing reads false.
+    public var energyEstimated: Bool = false
     public var routePreview: [RoutePoint]?
 
     public init(id: Int64, userID: String? = nil, vehicleID: Int64, startDate: Date, isInferred: Bool = false) {
@@ -175,6 +181,7 @@ public struct ServerDriveRow: Codable, Sendable, Equatable, Identifiable {
         case ascentM = "ascent_m", descentM = "descent_m"
         case outsideTempAvgC = "outside_temp_avg_c", insideTempAvgC = "inside_temp_avg_c"
         case energyUsedKwh = "energy_used_kwh", isInferred = "is_inferred", routePreview = "route_preview"
+        case startEstimated = "start_estimated", energyEstimated = "energy_estimated"
     }
 
     public init(from decoder: Decoder) throws {
@@ -209,6 +216,8 @@ public struct ServerDriveRow: Codable, Sendable, Equatable, Identifiable {
         insideTempAvgC = c.lenientDouble(.insideTempAvgC)
         energyUsedKwh = c.lenientDouble(.energyUsedKwh)
         isInferred = c.lenientBool(.isInferred) ?? false
+        startEstimated = c.lenientBool(.startEstimated) ?? false
+        energyEstimated = c.lenientBool(.energyEstimated) ?? false
         routePreview = c.lenient(ServerRoutePreview.self, .routePreview)?.value
     }
 
@@ -244,6 +253,8 @@ public struct ServerDriveRow: Codable, Sendable, Equatable, Identifiable {
         try c.encodeOrNull(insideTempAvgC, forKey: .insideTempAvgC)
         try c.encodeOrNull(energyUsedKwh, forKey: .energyUsedKwh)
         try c.encode(isInferred, forKey: .isInferred)
+        try c.encode(startEstimated, forKey: .startEstimated)
+        try c.encode(energyEstimated, forKey: .energyEstimated)
         try c.encodeOrNull(routePreview, forKey: .routePreview)
     }
 
@@ -275,6 +286,8 @@ public struct ServerDriveRow: Codable, Sendable, Equatable, Identifiable {
         d.outsideTempAvgC = outsideTempAvgC
         d.insideTempAvgC = insideTempAvgC
         d.energyUsedKwh = energyUsedKwh
+        d.startEstimated = startEstimated
+        d.energyEstimated = energyEstimated
         d.routePreview = routePreview
         return d
     }

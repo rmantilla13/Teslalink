@@ -253,16 +253,33 @@ function KeyList({ result }: { result: KeysResponse | string | undefined }) {
 function Costs({ data }: { data: AccountsResponse }) {
   const u = data.usage;
   const money = (v: number) => v.toLocaleString(undefined, { style: "currency", currency: "USD" });
+  const credit = u.monthlyCredit ?? 10;
+  const afterCredit = u.costAfterCredit ?? Math.max(0, u.estimatedCost - credit);
+  const extras = [
+    u.wakeRequests > 0 ? `${u.wakeRequests.toLocaleString()} ${u.wakeRequests === 1 ? "wake" : "wakes"}` : null,
+    u.commandRequests > 0 ? `${u.commandRequests.toLocaleString()} command ${u.commandRequests === 1 ? "message" : "messages"}` : null,
+  ].filter(Boolean);
   return (
     <Panel title="Logging cost this month">
       <div className="readouts" style={{ ["--cols" as string]: 3 }}>
-        <div className="tl-readout"><span className="tl-label">Requests</span><span className="tl-readout__value">{u.dataRequests.toLocaleString()}</span></div>
-        <div className="tl-readout"><span className="tl-label">So far</span><span className="tl-readout__value">{money(u.estimatedCost)}</span></div>
-        <div className="tl-readout"><span className="tl-label">Month at this pace</span><span className="tl-readout__value">{money(u.projectedCost)}</span></div>
+        <div className="tl-readout"><span className="tl-label">Billed readings</span><span className="tl-readout__value">{u.dataRequests.toLocaleString()}</span></div>
+        <div className="tl-readout"><span className="tl-label">Free status checks</span><span className="tl-readout__value">{u.freeRequests != null ? u.freeRequests.toLocaleString() : "–"}</span></div>
+        <div className="tl-readout"><span className="tl-label">Billed so far</span><span className="tl-readout__value">{money(u.estimatedCost)}</span></div>
+        <div className="tl-readout"><span className="tl-label">After the ${credit} credit</span><span className="tl-readout__value">{money(afterCredit)}</span></div>
+        <div className="tl-readout">
+          <span className="tl-label">Month at this pace</span>
+          <span className="tl-readout__value">{u.projection != null ? money(u.projection) : "–"}</span>
+        </div>
+        <div className="tl-readout">
+          <span className="tl-label">Pace after credit</span>
+          <span className="tl-readout__value">{u.projectionAfterCredit != null ? money(u.projectionAfterCredit) : "–"}</span>
+        </div>
       </div>
       <span className="caption">
-        Tesla bills its API per request ($0.002 for each reading, $0.02 for a wake, $0.001 for each signed command message) and gives every developer account a $10 monthly credit.
-        FZERO never wakes your car on its own, reads it often only while it drives or charges, and lets it sleep otherwise.
+        Tesla bills each reading of a car at $0.002, a wake at $0.02 and each signed command message at $0.001{extras.length ? ` (so far ${extras.join(" and ")})` : ""}.
+        Checking whether a car is asleep or online is free, so a sleeping car costs nothing; the bill comes from readings while a car drives, charges or is kept awake (Sentry, someone inside).
+        The ${credit} monthly credit is per Tesla developer account, so it covers all your cars together.
+        {u.projection == null && " The pace for the month shows once there are 3 days of counts."}
       </span>
     </Panel>
   );

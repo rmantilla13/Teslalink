@@ -1,22 +1,32 @@
 // What the screens need from the core analytics, shaped for charts and tiles.
 
 import { degradationSeries, healthPercent, parkingPeriods, periodStats, rangeLostPerDayKm } from "../core/analytics";
-import { driveEfficiencyWhPerKm, type ChargeSession, type Drive, type Millis, type StateRecord } from "../core/models";
+import { driveEfficiencyWhPerKm, type ChargeSession, type Drive, type Millis, type StateRecord, type Tariff } from "../core/models";
+import { tariffPrice } from "../core/tariff";
+import { driveListedAt } from "./drives";
 
 export function periodTotals(drives: Drive[], charges: ChargeSession[]) {
   const s = periodStats(drives, charges);
   return {
+    driveCount: s.driveCount,
     distanceKm: s.distanceKm,
+    /** null when no drive has a figure (a car with no consumption to go on yet): a dash, not 0. */
+    energyUsedKwh: drives.some((d) => d.energyUsedKwh != null) ? s.energyUsedKwh : null,
     efficiencyWhPerKm: s.efficiencyWhPerKm,
+    /** The distance the efficiency speaks for (drives with an energy figure). */
+    energyDistanceKm: s.energyDistanceKm,
+    /** Some of the energy rests on an estimate (a model's typical consumption): shown with ≈. */
+    energyEstimated: drives.some((d) => d.energyEstimated && d.energyUsedKwh != null),
     energyAddedKwh: s.energyAddedKwh,
     cost: charges.some((c) => c.cost != null) ? s.chargeCost : null,
     dcFastShare: s.dcFastShare,
   };
 }
 
-/** The last seven days (closed drives and sessions only). */
+/** A rolling window up to now (closed drives and sessions only). Drives count by when they're
+ *  listed, so an inferred drive counts where the drive list shows it. */
 export function weekStats(drives: Drive[], charges: ChargeSession[], from: Millis) {
-  return periodTotals(drives.filter((d) => d.endDate != null && d.startDate >= from), charges.filter((c) => c.endDate != null && c.startDate >= from));
+  return periodTotals(drives.filter((d) => d.endDate != null && driveListedAt(d) >= from), charges.filter((c) => c.endDate != null && c.startDate >= from));
 }
 
 export function batteryHealthPercent(charges: ChargeSession[], efficiencyKwhPerKm: number | null): number | null {
@@ -38,7 +48,7 @@ export function degradation(charges: ChargeSession[], efficiencyKwhPerKm: number
 export function efficiencyByTemperature(drives: Drive[]) {
   const points = drives.flatMap((d) => {
     const e = driveEfficiencyWhPerKm(d);
-    return d.outsideTempAvgC != null && e != null && (d.distanceKm ?? 0) >= 1 && d.endDate != null
+    return d.outsideTempAvgC != null && e != null && !d.isInferred && (d.distanceKm ?? 0) >= 1 && d.endDate != null
       ? [{ tempC: d.outsideTempAvgC, whPerKm: e, km: d.distanceKm! }] : [];
   });
   const bins = new Map<number, { e: number; km: number }>();
@@ -65,4 +75,37 @@ export function parkedDrain(states: StateRecord[], drives: Drive[], charges: Cha
     kmPerDay: hours > 0 ? (lost / hours) * 24 : null,
     note: awake.length ? `${awake.length === 1 ? "One stop" : `${awake.length} stops`} with the car kept awake lost more range than sleeping ones; Sentry and climate keep it awake.` : null,
   };
+}
+
+/** A zone the runtime knows, else undefined (the browser's own): a bad name must not break a chart. */
+export function knownTimeZone(timeZone: string | null | undefined): string | undefined {
+  if (!timeZone) return undefined;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The stretches of [from, to] priced at the tariff's cheapest time-of-use rate, as absolute
+ *  times. Read with the core's own pricing in the owner's time zone (the one the server costs
+ *  charges in), a minute at a time, so the bands match the bill across midnight and clock changes
+ *  wherever the browser happens to be. */
+export function offPeakBands(t: Tariff, from: Millis, to: Millis, timeZone?: string | null): { from: Millis; to: Millis }[] {
+  if (!t.windows.length || !(to > from)) return [];
+  const cheapest = Math.min(...t.windows.map((w) => w.pricePerUnit));
+  if (cheapest >= t.pricePerUnit) return [];
+  const zone = knownTimeZone(timeZone);
+  // Prices change on whole minutes; a very long session is read more coarsely (at most ~5,000 reads).
+  const step = Math.max(1, Math.ceil((to - from) / 60_000 / 5000)) * 60_000;
+  const out: { from: Millis; to: Millis }[] = [];
+  let start: Millis | null = null;
+  for (let at = from; at < to; at = Math.floor(at / step) * step + step) {
+    const cheap = tariffPrice(t, at, zone) === cheapest;
+    if (cheap && start == null) start = at;
+    if (!cheap && start != null) { out.push({ from: start, to: at }); start = null; }
+  }
+  if (start != null) out.push({ from: start, to });
+  return out;
 }

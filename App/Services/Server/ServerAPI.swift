@@ -339,10 +339,19 @@ struct UsageSummary: Decodable, Sendable, Equatable {
     var commandRequests: Int
     /// USD at Tesla's published rates, before the $10 monthly credit.
     var estimatedCost: Double
-    /// Projected for the full month at the current pace.
+    /// Projected for the full month at the current pace (the cost so far until there are 3 days).
     var projectedCost: Double
+    /// Connection checks while a car sleeps, the vehicle list and the like, which Tesla doesn't
+    /// charge for. nil from a server that doesn't count them yet.
+    var freeRequests: Int?
+    /// After the $10 monthly credit, which all the account's cars share. nil from an older server.
+    var costAfterCredit: Double?
+    /// The month at this pace, after the credit; nil until there are 3 days of counts.
+    var projectionAfterCredit: Double?
 
-    private enum Keys: String, CodingKey { case dataRequests, wakeRequests, commandRequests, estimatedCost, projectedCost }
+    private enum Keys: String, CodingKey {
+        case dataRequests, wakeRequests, commandRequests, estimatedCost, projectedCost, freeRequests, costAfterCredit, projectionAfterCredit
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -352,6 +361,9 @@ struct UsageSummary: Decodable, Sendable, Equatable {
         commandRequests = count(.commandRequests)
         estimatedCost = (try? c.decode(Double.self, forKey: .estimatedCost)) ?? 0
         projectedCost = (try? c.decode(Double.self, forKey: .projectedCost)) ?? 0
+        freeRequests = (try? c.decodeIfPresent(Double.self, forKey: .freeRequests)).flatMap { $0.map { Int($0) } }
+        costAfterCredit = try? c.decodeIfPresent(Double.self, forKey: .costAfterCredit)
+        projectionAfterCredit = try? c.decodeIfPresent(Double.self, forKey: .projectionAfterCredit)
     }
 }
 

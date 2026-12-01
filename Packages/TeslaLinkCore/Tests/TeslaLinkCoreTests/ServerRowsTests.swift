@@ -293,6 +293,44 @@ final class ServerRowsFixtureTests: XCTestCase {
         XCTAssertNil(d.routePreview)
     }
 
+    func testDriveTrackingFlags() throws {
+        // Rows from before 20261201120000_drive_tracking.sql have neither column.
+        let old = try fixtures().drive
+        XCTAssertFalse(old.startEstimated)
+        XCTAssertFalse(old.energyEstimated)
+        XCTAssertFalse(old.drive(vin: testVIN).startEstimated)
+        XCTAssertEqual(try jsonObject(old)["start_estimated"] as? Bool, false)
+        XCTAssertEqual(try jsonObject(old)["energy_estimated"] as? Bool, false)
+
+        // A drive first seen already moving, with energy from a model's typical consumption, and
+        // no elevation (the Fleet API reports none).
+        var object = try fixtureObject("drive")
+        object["start_estimated"] = true
+        object["energy_estimated"] = true
+        object["ascent_m"] = NSNull()
+        object["descent_m"] = NSNull()
+        let r = try decode(ServerDriveRow.self, object: object)
+        XCTAssertTrue(r.startEstimated)
+        XCTAssertTrue(r.energyEstimated)
+        let d = r.drive(vin: testVIN)
+        XCTAssertTrue(d.startEstimated)
+        XCTAssertTrue(d.energyEstimated)
+        XCTAssertNil(d.ascentM)
+        XCTAssertNil(d.descentM)
+        XCTAssertEqual(try roundTrip(r), r)
+        let encoded = try jsonObject(r)
+        XCTAssertEqual(encoded["start_estimated"] as? Bool, true)
+        XCTAssertEqual(encoded["energy_estimated"] as? Bool, true)
+        XCTAssertTrue(encoded["ascent_m"] is NSNull)
+
+        // Lenient like the other columns: null or the wrong type reads as false.
+        object["start_estimated"] = NSNull()
+        object["energy_estimated"] = "yes"
+        let lenient = try decode(ServerDriveRow.self, object: object)
+        XCTAssertFalse(lenient.startEstimated)
+        XCTAssertFalse(lenient.energyEstimated)
+    }
+
     func testPosition() throws {
         let r = try fixtures().position
         XCTAssertEqual(r.vehicleID, 2)

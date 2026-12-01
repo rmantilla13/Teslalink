@@ -2,12 +2,15 @@
 // parked drain (Insights artboard).
 
 import { useState } from "react";
+import type { Drive } from "../core/models";
 import { degradation, efficiencyByTemperature, parkedDrain, periodTotals } from "../data/analytics";
+import { driveListedAt, withShownEnergy } from "../data/drives";
 import { usePrefs } from "../data/prefs";
 import { useLoad } from "../data/source";
 import { BarChart, Legend, LineChart, ScatterChart, type Bar } from "../ui/charts";
 import { Empty, PageHead, Panel, Segmented, StatTile } from "../ui/components";
-import { DASH, Fmt } from "../ui/format";
+import { approx, DASH, efficiencyCoverage, Fmt } from "../ui/format";
+import { currencyFor, fenceMap } from "../ui/places";
 import { useSelectedVin } from "../ui/Shell";
 
 type Period = "7 days" | "30 days" | "Year" | "All";
@@ -21,24 +24,26 @@ export function Insights() {
   const [period, setPeriod] = useState<Period>("30 days");
   const { data } = useLoad(async (s) => {
     if (!vin) return null;
-    const [vehicle, drives, charges, states] = await Promise.all([
-      s.vehicles().then((v) => v.find((x) => x.vin === vin) ?? null), s.drives(vin), s.charges(vin), s.states(vin, { from: Date.now() - 90 * DAY }),
+    const [vehicle, drives, charges, states, fences] = await Promise.all([
+      s.vehicles().then((v) => v.find((x) => x.vin === vin) ?? null), s.drives(vin), s.charges(vin), s.states(vin, { from: Date.now() - 90 * DAY }), s.geofences(),
     ]);
-    return { vehicle, drives, charges, states };
+    return { vehicle, drives: drives.map((d) => withShownEnergy(d, vehicle?.efficiencyKwhPerKm)), charges, states, fences: fenceMap(fences) };
   }, [vin]);
 
   if (!data) return <div className="page"><PageHead title="Insights" /></div>;
   const now = Date.now();
   const from = periodStart(period, now);
-  const drives = data.drives.filter((d) => d.startDate >= from && d.endDate != null);
+  // Drives count by when they're listed: an inferred drive by when it was found.
+  const drives = data.drives.filter((d) => driveListedAt(d) >= from && d.endDate != null);
   const charges = data.charges.filter((c) => c.startDate >= from && c.endDate != null);
   const totals = periodTotals(drives, charges);
-  const currency = "USD";
+  // Costs are in the currency of the places' prices.
+  const currency = currencyFor(charges, data.fences);
   const costPerKm = totals.cost != null && totals.distanceKm > 1 ? totals.cost / totals.distanceKm : null;
 
-  const bars = distanceBars(drives, period, from === 0 ? Math.min(now, ...data.drives.map((d) => d.startDate)) : from, now, f);
+  const bars = distanceBars(drives, period, from === 0 ? Math.min(now, ...data.drives.map(driveListedAt)) : from, now, f);
   const avg = bars.length ? bars.reduce((s, b) => s + b.value, 0) / bars.length : null;
-  const temp = efficiencyByTemperature(data.drives.filter((d) => d.startDate >= from));
+  const temp = efficiencyByTemperature(data.drives.filter((d) => driveListedAt(d) >= from));
   const health = degradation(data.charges, data.vehicle?.efficiencyKwhPerKm ?? null);
   const drain = parkedDrain(data.states, data.drives.filter((d) => d.startDate >= from), data.charges.filter((c) => c.startDate >= from));
 
@@ -47,7 +52,8 @@ export function Insights() {
       <PageHead label={data.vehicle?.displayName} title="Insights" aside={<Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} />} />
       <div className="tiles tiles--4">
         <StatTile label="Distance" value={f.distanceValue(totals.distanceKm, 0)} unit={f.distanceUnit} />
-        <StatTile label="Efficiency" value={f.efficiencyValue(totals.efficiencyWhPerKm)} unit={f.efficiencyUnit} tone="charge" />
+        <StatTile label="Efficiency" value={approx(f.efficiencyValue(totals.efficiencyWhPerKm), totals.energyEstimated)} unit={f.efficiencyUnit} tone="charge"
+          note={efficiencyCoverage(f, totals.energyDistanceKm, totals.distanceKm, totals.efficiencyWhPerKm)} />
         <StatTile label="Charging cost" value={f.money(totals.cost, currency)} note={totals.cost == null ? "Set prices on your places" : undefined} />
         <StatTile label={`Cost per ${f.distanceUnit}`} value={costPerKm != null ? f.money(costPerKm / f.km(1), currency) : DASH} />
       </div>
@@ -99,7 +105,7 @@ export function Insights() {
   );
 }
 
-function distanceBars(drives: { startDate: number; distanceKm?: number | null }[], period: Period, from: number, now: number, f: Fmt): Bar[] {
+function distanceBars(drives: Drive[], period: Period, from: number, now: number, f: Fmt): Bar[] {
   const monthly = period === "Year" || period === "All";
   const buckets = new Map<string, { label: string; value: number; t: number }>();
   const keyOf = (t: number) => { const d = new Date(t); return monthly ? `${d.getFullYear()}-${d.getMonth()}` : d.toDateString(); };
@@ -109,7 +115,7 @@ function distanceBars(drives: { startDate: number; distanceKm?: number | null }[
     buckets.set(keyOf(d.getTime()), { label, value: 0, t: d.getTime() });
   }
   for (const d of drives) {
-    const b = buckets.get(keyOf(d.startDate));
+    const b = buckets.get(keyOf(driveListedAt(d)));
     if (b) b.value += d.distanceKm ?? 0;
   }
   const list = [...buckets.values()];

@@ -5,9 +5,8 @@ import { usePrefs } from "../data/prefs";
 import { useLoad } from "../data/source";
 import { BatteryBar, Empty, PageHead, Panel, Readout, StateChip } from "../ui/components";
 import { DASH, duration, Fmt, time, updatedAgo } from "../ui/format";
-import { fenceMap, placeName } from "../ui/places";
+import { currencyOf, fenceMap, placeName } from "../ui/places";
 import { useSelectedVin } from "../ui/Shell";
-import { currencyOf } from "./Charging";
 import { SessionCharts } from "./ChargeDetail";
 
 export function LiveCharge() {
@@ -15,11 +14,13 @@ export function LiveCharge() {
   const f = new Fmt(usePrefs().units);
   const { data } = useLoad(async (s) => {
     if (!vin) return null;
-    const [status, charges, fences] = await Promise.all([s.status(vin), s.charges(vin, { from: Date.now() - 3 * 86_400_000 }), s.geofences()]);
+    const [status, charges, fences, timeZone] = await Promise.all([
+      s.status(vin), s.charges(vin, { from: Date.now() - 3 * 86_400_000 }), s.geofences(), s.timeZone().catch(() => null),
+    ]);
     // Only while the car charges: an open session at any other time hasn't been closed yet.
     const live = status.state === "charging" ? charges.find(chargeIsOpen) ?? null : null;
     const samples = live?.id != null ? await s.samples(live.id) : [];
-    return { status, live, samples, fences: fenceMap(fences) };
+    return { status, live, samples, fences: fenceMap(fences), timeZone };
   }, [vin]);
 
   if (!data) return <div className="page" />;
@@ -62,7 +63,7 @@ export function LiveCharge() {
           <span className="mono caption">{snap?.chargerVoltage != null && snap.chargerActualCurrent != null ? `${f.energy(live.energyAddedKwh)} · ${Math.round(snap.chargerActualCurrent)} A · ${Math.round(snap.chargerVoltage)} V` : ""}</span>
         </Panel>
       </div>
-      <SessionCharts samples={samples} live tariff={fence?.tariff ?? null} limit={snap?.chargeLimitSoc} />
+      <SessionCharts samples={samples} live tariff={fence?.tariff ?? null} timeZone={data.timeZone} limit={snap?.chargeLimitSoc} />
     </div>
   );
 }

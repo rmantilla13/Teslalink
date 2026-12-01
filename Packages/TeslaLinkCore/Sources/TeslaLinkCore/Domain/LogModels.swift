@@ -137,13 +137,22 @@ public struct Drive: Codable, Sendable, Identifiable, Hashable {
     public var speedMaxKmh: Double?
     public var powerMaxKw: Double?
     public var powerMinKw: Double?
+    /// nil when the car reported no elevation (the Fleet API never does; phone GPS can).
     public var ascentM: Double?
     public var descentM: Double?
     public var outsideTempAvgC: Double?
     public var insideTempAvgC: Double?
+    /// Rated range lost × the car's consumption per rated km. nil when that can't be known.
     public var energyUsedKwh: Double?
-    /// True when reconstructed from sparse snapshots (app wasn't running during the drive).
+    /// True when reconstructed from sparse snapshots rather than followed live: the car was seen
+    /// parked in two places and never moving. Its time is a window, not a duration.
     public var isInferred: Bool
+    /// The drive was first seen already moving: its start (time, place, odometer) was filled in
+    /// from the last parked reading.
+    public var startEstimated: Bool = false
+    /// Energy used rests on an estimate: a model's typical consumption rather than the car's own,
+    /// or a start battery reading extrapolated from the rest of the drive.
+    public var energyEstimated: Bool = false
     /// A simplified route (lat, lon pairs, at most ~32) for list thumbnails.
     public var routePreview: [RoutePoint]?
 
@@ -156,14 +165,56 @@ public struct Drive: Codable, Sendable, Identifiable, Hashable {
 
     public var isOpen: Bool { endDate == nil }
 
+    /// Below a kilometre, a rated km lost or gained rounds the figure into nonsense.
     public var efficiencyWhPerKm: Double? {
-        guard let e = energyUsedKwh, let d = distanceKm, d > 0.5 else { return nil }
+        guard let e = energyUsedKwh, let d = distanceKm, d >= 1 else { return nil }
         return e * 1000 / d
     }
 
+    /// nil for an inferred drive: its time is the window it happened in, not how long it took.
     public var averageSpeedKmh: Double? {
-        guard let d = distanceKm, let m = durationMin, m > 0 else { return nil }
+        guard !isInferred, let d = distanceKm, let m = durationMin, m > 0 else { return nil }
         return d / (m / 60)
+    }
+}
+
+extension Drive {
+    // Written out so the two flags can be missing: drives saved on the device (the demo's store)
+    // before they existed have no such keys. Encoding stays synthesized, with the same keys.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(RecordID.self, forKey: .id)
+        vin = try c.decode(String.self, forKey: .vin)
+        startDate = try c.decode(Date.self, forKey: .startDate)
+        endDate = try c.decodeIfPresent(Date.self, forKey: .endDate)
+        startLatitude = try c.decodeIfPresent(Double.self, forKey: .startLatitude)
+        startLongitude = try c.decodeIfPresent(Double.self, forKey: .startLongitude)
+        endLatitude = try c.decodeIfPresent(Double.self, forKey: .endLatitude)
+        endLongitude = try c.decodeIfPresent(Double.self, forKey: .endLongitude)
+        startAddress = try c.decodeIfPresent(String.self, forKey: .startAddress)
+        endAddress = try c.decodeIfPresent(String.self, forKey: .endAddress)
+        startGeofenceID = try c.decodeIfPresent(RecordID.self, forKey: .startGeofenceID)
+        endGeofenceID = try c.decodeIfPresent(RecordID.self, forKey: .endGeofenceID)
+        distanceKm = try c.decodeIfPresent(Double.self, forKey: .distanceKm)
+        durationMin = try c.decodeIfPresent(Double.self, forKey: .durationMin)
+        startOdometerKm = try c.decodeIfPresent(Double.self, forKey: .startOdometerKm)
+        endOdometerKm = try c.decodeIfPresent(Double.self, forKey: .endOdometerKm)
+        startBatteryLevel = try c.decodeIfPresent(Int.self, forKey: .startBatteryLevel)
+        endBatteryLevel = try c.decodeIfPresent(Int.self, forKey: .endBatteryLevel)
+        startRatedRangeKm = try c.decodeIfPresent(Double.self, forKey: .startRatedRangeKm)
+        endRatedRangeKm = try c.decodeIfPresent(Double.self, forKey: .endRatedRangeKm)
+        speedMaxKmh = try c.decodeIfPresent(Double.self, forKey: .speedMaxKmh)
+        powerMaxKw = try c.decodeIfPresent(Double.self, forKey: .powerMaxKw)
+        powerMinKw = try c.decodeIfPresent(Double.self, forKey: .powerMinKw)
+        ascentM = try c.decodeIfPresent(Double.self, forKey: .ascentM)
+        descentM = try c.decodeIfPresent(Double.self, forKey: .descentM)
+        outsideTempAvgC = try c.decodeIfPresent(Double.self, forKey: .outsideTempAvgC)
+        insideTempAvgC = try c.decodeIfPresent(Double.self, forKey: .insideTempAvgC)
+        energyUsedKwh = try c.decodeIfPresent(Double.self, forKey: .energyUsedKwh)
+        isInferred = try c.decode(Bool.self, forKey: .isInferred)
+        startEstimated = try c.decodeIfPresent(Bool.self, forKey: .startEstimated) ?? false
+        energyEstimated = try c.decodeIfPresent(Bool.self, forKey: .energyEstimated) ?? false
+        routePreview = try c.decodeIfPresent([RoutePoint].self, forKey: .routePreview)
     }
 }
 

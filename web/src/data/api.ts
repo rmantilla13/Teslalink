@@ -19,13 +19,26 @@ export interface AccountSummary {
 }
 
 export interface UsageSummary {
-  /** This calendar month so far, all cars. */
+  /** This calendar month so far (UTC), all cars. Billed readings ($0.002 each). */
   dataRequests: number;
+  /** Connection checks, release notes and key checks: Tesla doesn't charge for these. Missing
+   *  from servers older than the count; null while the database can't keep it (before the
+   *  free_requests migration). */
+  freeRequests?: number | null;
   wakeRequests: number;
   commandRequests: number;
-  /** USD at Tesla's published rates, before the $10 monthly credit. */
+  /** USD billed so far at Tesla's published rates, before the monthly credit. */
   estimatedCost: number;
-  /** Projected for the full month at the current pace. */
+  /** Tesla's monthly credit (USD), per developer account: one credit for all the cars. */
+  monthlyCredit?: number;
+  /** What's left of estimatedCost after the credit. */
+  costAfterCredit?: number;
+  /** How many days of counts the projection is based on. */
+  daysOfData?: number;
+  /** The whole month at this pace, before the credit; null until there are 3 days of counts. */
+  projection?: number | null;
+  projectionAfterCredit?: number | null;
+  /** Older apps' projection: the projection, or the cost so far until there is one. */
   projectedCost: number;
 }
 

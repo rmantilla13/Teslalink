@@ -1,11 +1,12 @@
 // The server's side of Tesla: the developer app's settings, each account's tokens (encrypted, with
 // a database lock so overlapping cron runs never spend the same single-use refresh token), and
-// counting billed requests.
+// counting requests by what Tesla charges for them (connection checks while a car sleeps are free;
+// readings, wakes and commands are billed).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { claimsFromJWT, type FleetRegion } from "../../src/core/fleet/accounts.js";
 import { refreshTokens, tokenExpired, type AccessTokenProvider, type FleetAppConfig, type OAuthToken } from "../../src/core/fleet/auth.js";
-import { FleetClient } from "../../src/core/fleet/client.js";
+import { FleetClient, type RequestInfo, type RequestKind } from "../../src/core/fleet/client.js";
 import { open, seal } from "./crypto.js";
 import type { PartnerApp } from "./partner.js";
 import { setting } from "./supabase.js";
@@ -124,41 +125,106 @@ export async function grantedScopes(db: SupabaseClient, accountId: string): Prom
 export function accountClient(db: SupabaseClient, account: { id: string; user_id: string; region: FleetRegion }, usage: { counter: UsageCounter; vehicleId: number } | null, req?: Request): FleetClient {
   return new FleetClient({
     region: account.region, tokens: new AccountTokens(db, account.id, account.user_id, teslaApp(account.region, req)),
-    onRequest: usage ? (i) => usage.counter.add(usage.vehicleId, account.user_id, i.status) : undefined,
+    onRequest: usage ? (i) => usage.counter.add(usage.vehicleId, account.user_id, i) : undefined,
   });
 }
 
-/** Counts billed Fleet API requests per vehicle and day, flushed to api_usage. The poller flushes
- *  a car's count while it still holds the car's lease, so no other run writes that row at the same
- *  time and reading, adding and writing back can't lose a count. */
-export class UsageCounter {
-  private counts = new Map<number, { userId: string; data: number }>();
+/** The api_usage column each kind of request is counted in. */
+const USAGE_COLUMN: Record<RequestKind, string> = {
+  data: "data_requests", free: "free_requests", wake: "wake_requests", command: "command_requests",
+};
 
-  add(vehicleId: number, userId: string, status: number) {
-    if (status >= 500) return; // Tesla doesn't bill 5xx answers
-    const c = this.counts.get(vehicleId) ?? { userId, data: 0 };
-    c.data++;
+/** Counts Fleet API requests per vehicle and day, flushed to api_usage: billed readings in
+ *  data_requests, and free ones (connection checks, release notes, fleet_status) in free_requests,
+ *  only so Settings can show how many there were. Wakes and signed commands are counted where
+ *  they're sent (api/vehicles/wake.ts, api/vehicles/command.ts); FleetClient never sends them.
+ *  The poller flushes a car's counts while it still holds the car's lease, so no other run writes
+ *  that row at the same time and reading, adding and writing back can't lose a count. */
+export class UsageCounter {
+  private counts = new Map<number, { userId: string; n: Partial<Record<RequestKind, number>> }>();
+
+  /** Tesla doesn't bill 5xx answers. Free requests follow the same rule, so both counts mean
+   *  "requests Tesla answered". */
+  add(vehicleId: number, userId: string, info: Pick<RequestInfo, "status" | "kind">) {
+    if (info.status >= 500) return;
+    const c = this.counts.get(vehicleId) ?? { userId, n: {} };
+    c.n[info.kind] = (c.n[info.kind] ?? 0) + 1;
     this.counts.set(vehicleId, c);
   }
 
-  /** Writes one car's count (or every car's) and forgets it. */
+  /** Writes one car's counts (or every car's) and forgets them. */
   async flush(db: SupabaseClient, vehicleId?: number) {
     const day = new Date().toISOString().slice(0, 10);
     for (const [id, c] of [...this.counts]) {
       if (vehicleId != null && id !== vehicleId) continue;
       this.counts.delete(id);
-      if (c.data === 0) continue;
-      const { data, error } = await db.from("api_usage").select("data_requests").eq("vehicle_id", id).eq("day", day).maybeSingle();
+      const added = Object.entries(c.n).filter(([, n]) => n > 0).map(([kind, n]) => [USAGE_COLUMN[kind as RequestKind], n] as const);
+      if (added.length === 0) continue;
+      // The whole row, so a column this deployment's database doesn't have yet can't fail the read.
+      const { data, error } = await db.from("api_usage").select("*").eq("vehicle_id", id).eq("day", day).maybeSingle();
       if (error) throw new Error(error.message);
-      const prior = (data as { data_requests: number } | null)?.data_requests ?? 0;
-      const { error: saveError } = await db.from("api_usage").upsert({ user_id: c.userId, vehicle_id: id, day, data_requests: prior + c.data }, { onConflict: "vehicle_id,day" });
+      const prior = (data ?? {}) as Record<string, unknown>;
+      const row: Record<string, unknown> = { user_id: c.userId, vehicle_id: id, day };
+      for (const [column, n] of added) row[column] = (Number(prior[column]) || 0) + n;
+      let { error: saveError } = await db.from("api_usage").upsert(row, { onConflict: "vehicle_id,day" });
+      // Deployed before the free_requests migration ran: keep the billed counts, drop the free one.
+      if (saveError && "free_requests" in row && /free_requests/.test(saveError.message)) {
+        delete row.free_requests;
+        saveError = Object.keys(row).length > 3 ? (await db.from("api_usage").upsert(row, { onConflict: "vehicle_id,day" })).error : null;
+      }
       if (saveError) throw new Error(saveError.message);
     }
   }
 }
 
-/** Tesla's published rates (developer.tesla.com, checked 2026-11-29). */
+/** Tesla's published rates (developer.tesla.com, checked 2026-11-29). Connection checks, the
+ *  vehicle list, release notes and fleet_status are free (see requestKind in fleet/client.ts). */
 export const PRICE_PER_DATA_REQUEST = 1 / 500;
 export const PRICE_PER_WAKE = 1 / 50;
 /** Signed commands, the handshakes before them included (Tesla: 1,000 commands per $1). */
 export const PRICE_PER_COMMAND = 1 / 1000;
+/** Tesla's monthly credit, per developer account. Every car on this site is polled on the owner's
+ *  developer account, so one credit covers all of their cars together, not each car. */
+export const MONTHLY_CREDIT = 10;
+/** Days of counts a month's projection needs: the first day or two swing with whether the cars
+ *  happened to drive or charge. */
+export const PROJECTION_MIN_DAYS = 3;
+
+export interface UsageRow {
+  day: string;
+  data_requests?: number | null; free_requests?: number | null; wake_requests?: number | null; command_requests?: number | null;
+}
+
+/** This calendar month (UTC, like api_usage's days) from a person's usage rows, all cars. */
+export function monthUsage(rows: UsageRow[], now: Date = new Date()) {
+  const month = now.toISOString().slice(0, 8); // "2026-12-"
+  const mine = rows.filter((r) => r.day.startsWith(month));
+  const sum = (k: Exclude<keyof UsageRow, "day">) => mine.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+  const dataRequests = sum("data_requests");
+  // Rows come from select("*"), so a database without the free_requests column yet has rows
+  // without the key. Then the count is unknown, not 0: the poller is dropping the free ones.
+  const freeRequests = mine.length > 0 && !mine.some((r) => "free_requests" in r) ? null : sum("free_requests");
+  const wakeRequests = sum("wake_requests"), commandRequests = sum("command_requests");
+  const cost = dataRequests * PRICE_PER_DATA_REQUEST + wakeRequests * PRICE_PER_WAKE + commandRequests * PRICE_PER_COMMAND;
+  // Paced from the first day anything was counted, not from the 1st, so cars linked mid-month
+  // aren't projected as if they'd been idle until then.
+  const first = mine.map((r) => r.day).sort()[0];
+  const DAY = 86_400_000;
+  const daysOfData = first ? Math.max(0, (now.getTime() - Date.parse(`${first}T00:00:00Z`)) / DAY) : 0;
+  const daysLeft = (Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) - now.getTime()) / DAY;
+  const projection = daysOfData >= PROJECTION_MIN_DAYS ? cost + (cost / daysOfData) * daysLeft : null;
+  return {
+    dataRequests, freeRequests, wakeRequests, commandRequests,
+    /** Billed so far this month, before the credit. */
+    estimatedCost: cost,
+    monthlyCredit: MONTHLY_CREDIT,
+    costAfterCredit: Math.max(0, cost - MONTHLY_CREDIT),
+    daysOfData,
+    /** The whole month at this pace, before the credit; null until PROJECTION_MIN_DAYS of data. */
+    projection,
+    projectionAfterCredit: projection == null ? null : Math.max(0, projection - MONTHLY_CREDIT),
+    /** For apps that read projectedCost as a plain number (the TestFlight build): the projection,
+     *  or until there is one, the cost so far (the least the month will cost). */
+    projectedCost: projection ?? cost,
+  };
+}

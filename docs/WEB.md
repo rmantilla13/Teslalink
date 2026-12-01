@@ -50,48 +50,94 @@ own logic, ported from the Swift core.
 
 ## The poller and what it costs
 
-Tesla bills every Fleet API request that returns a status below 500, including "asleep"
-(408) answers: **$0.002 per data request**, **$0.02 per wake**, with a **$10 monthly credit**
-per developer account (developer.tesla.com, checked 2026-11-29). Polling one car once a
-minute around the clock would cost about $86 a month, so the poller is careful:
+Tesla prices Fleet API requests by endpoint (developer.tesla.com, checked 2026-12-01). On a
+billed endpoint every answer below status 500 is billed, "asleep" (408) answers included:
+**$0.002 per reading** (`vehicle_data`, `nearby_charging_sites`, `specs`), **$0.02 per wake**
+(`wake_up`) and **$0.001 per signed command message**. Endpoints Tesla lists without a pricing
+category are **free**: the vehicle list, one vehicle's connection state (`GET
+/api/1/vehicles/{vin}`, what the poller checks a sleeping car with), `vehicle_data_cached`,
+`release_notes`, `fleet_status`, `fleet_telemetry_config*`, `/products` and `/users/*`. The
+**$10 monthly credit is per developer account**, so one credit covers every car the site polls
+(they're all on the owner's developer account), not each car. Reading one car once a minute
+around the clock would still cost about $86 a month, so the poller is careful:
 
 - It runs every minute but only touches cars whose `next_poll_at` is due (or due within 15 s,
   which the run waits for, so a car due just after a run starts isn't a minute late), under a
   per-car lease so overlapping runs never poll the same car twice.
-- It checks the car's state with the vehicle endpoint first and calls `vehicle_data` only when
-  the car is online. When Tesla lists the car as online but `vehicle_data` doesn't come (still
+- It checks the car's state with the vehicle endpoint first (free) and calls `vehicle_data` only
+  when the car is online. When Tesla lists the car as online but `vehicle_data` doesn't come (still
   connecting, a weak signal), it waits a minute before asking again instead of retrying at once. It **never wakes the car** on its own; only the owner's Wake button does.
-- Cadence follows the iOS logger's defaults: frequent while driving or charging, then it stops
-  asking an idle car for data so the car can fall asleep, and only checks occasionally while
-  it sleeps.
-- Every request is counted per car per day (`api_usage`), so Settings can show the month's cost.
-  A run writes a car's count while it still holds the car's lease, so two runs never update the
-  same row at once.
-- Tesla bills refused requests too, so when Tesla refuses an account for a reason only the owner
-  can fix (sign in again, wrong region, site not registered in the region), its cars are asked
-  again hourly, not every minute, and Settings says what to do.
+- Cadence follows the iOS logger's: frequent readings while driving or charging, then it stops
+  reading an idle car so the car can fall asleep, and while it sleeps only checks (free) whether
+  it's still asleep.
+- Requests are counted per car per day in `api_usage`: billed readings in `data_requests`, free
+  ones in `free_requests` (so Settings can say how many there were without pricing them), wakes in
+  `wake_requests` and command messages in `command_requests`. `requestKind` in
+  `web/src/core/fleet/client.ts` sorts them by path; a path it doesn't know counts as a billed
+  reading, so the meter errs high, not low. A run writes a car's counts while it still holds the
+  car's lease, so two runs never update the same row at once. Rows written before free requests
+  were counted apart (2026-12-01) have every status check in `data_requests`, so November's and
+  early December's cost reads high.
+- A refused `vehicle_data` is still billed, so when Tesla refuses an account for a reason only the
+  owner can fix (sign in again, wrong region, site not registered in the region), its cars are
+  asked again hourly, not every minute, and Settings says what to do.
 
-Rough monthly cost per car at the defaults (to be confirmed once the vehicle endpoint's
-pricing category is known; assumes every call is a billed data request):
+**Settings › Logging cost** shows the month's billed readings and free status checks, the billed
+cost so far, what's left of it after the $10 credit (all of the person's cars together, since the
+credit is per developer account), and, once there are 3 days of counts, the whole month at that
+pace, before and after the credit. The pace runs from the first day anything was counted this
+month, so cars linked mid-month aren't projected as if they'd been idle since the 1st. Months are
+UTC, like `api_usage`'s days.
 
-| Activity | Cadence | Requests | Cost |
+Rough monthly cost per car at the server's defaults (30 days):
+
+| Activity | Cadence | Billed readings | Cost |
 |---|---|---|---|
-| Idle checks | every 15 min, 24 h | ~2,900 | ~$5.80 |
-| Driving 1 h a day | every 15 s | ~7,200 | ~$14.40 |
+| Asleep or offline | status check every 15 min (free) | 0 (~2,900 free checks) | $0 |
+| Driving 1 h a day | `vehicle_data` every 15 s | ~7,200 | ~$14.40 |
 | Charging 2 h, 4 days a week | every 60 s | ~2,100 | ~$4.20 |
 | Sentry keeping it awake at home, 12 h a day | every 15 min | ~1,400 | ~$2.90 |
-| **Total** | | **~13,600** | **~$27, minus the $10 credit** |
+| Winding down after 2 stops a day | every 2 min until idle 15 min | ~500 | ~$1.00 |
+| **Total** | | **~11,200** | **~$22, before the credit** |
+
+- **Driving is the bill**: an hour a day at 15 s is 240 readings a day, about two thirds of the
+  total. Reading every 30 s instead would save about $7 a month per car, for coarser routes and
+  speeds.
+- **Sleeping is free.** A car that's asleep or offline, or online but left alone to fall asleep,
+  only gets status checks. So `asleepInterval` (15 min) and `statusInterval` (5 min) don't cost
+  anything; they only set how late a drive that starts from sleep is first seen.
+- **Being kept awake costs.** A reason to stay awake (Sentry, Dog mode, preconditioning, an open
+  door or trunk, an update downloading) means a reading every `blockedSleepInterval` (15 min: ~$5.80
+  a month if it never stops); someone in the car means one every 2 minutes. An awake car with no
+  reason is read every 2 minutes until it has been idle for 15, then left alone for 21 minutes
+  with free status checks every 5; if it's still awake after that it gets one reading and is left
+  alone again (about one reading every 25 minutes, ~$3.50 a month if it never sleeps).
+- **The "drawing power" reason to stay awake is gone** (2026-12-01, see How drives are logged).
+  It used to count, so after most drives the car was read every 15 minutes for as long as the
+  cabin and battery drew a little power, which cost readings and kept it from sleeping.
+- **Wakes** happen only when the owner presses Wake, at $0.02 each.
+
+Two cars like this come to about $45 a month, about $35 after the shared $10 credit.
 
 These are the server's defaults (`SERVER_DEFAULTS` in `web/api/_lib/poller.ts`), sparser than the
-iOS logger's: checking a sleeping car every 2 minutes, as the iOS defaults do, would cost about
-$43 a month on its own. Each person can override any interval in `user_settings.logger_settings`.
+iOS logger's where readings are billed: the iOS defaults read a car kept awake every 2 minutes
+(Sentry 12 hours a day would be about $22 a month on its own) and a driving car every 10 seconds.
+Each person can override any interval in `user_settings.logger_settings`.
+
+**Pure data logger (Fleet Telemetry).** Instead of polling, the car can stream what changes to a
+server. Tesla bills streaming per signal sent (150,000 signals per $1), and its own estimate puts
+two cars like these inside the $10 monthly credit. It needs FZERO's virtual key paired on each car,
+car software 2024.26 or newer, and an always-on server that accepts the car's mutual-TLS
+connection with its own domain and certificate (Vercel functions can't). Tesla's older Owner API
+(the one apps used before Fleet API) isn't an option either: a registered Fleet API partner may not
+use it (Fleet API Agreement § 5.6.28).
 
 **Refresh now** (the Car screen's Refresh) reads one car straight away instead of at its next
 scheduled reading, through the same lease and request counting as the poller. It never wakes the
-car: an asleep car only gets a connection check. A car that's awake gets a full reading, and since
-someone is looking, the logger then keeps reading it every 2 minutes for up to 15 (about seven
-requests, roughly $0.014) before letting it sleep again. At most one refresh per car every 30
-seconds.
+car: an asleep car only gets a connection check, which is free. A car that's awake gets a full
+reading, and since someone is looking, the logger then keeps reading it every 2 minutes for up to
+15 (about seven readings, roughly $0.014) before letting it sleep again. At most one refresh per
+car every 30 seconds.
 
 **While the car drives or charges**, the run that holds its lease writes every reading to the
 car's row as it comes (every 15 seconds while driving), not only when it lets go of the car, and
@@ -121,14 +167,103 @@ looked up within 200 m of the car's latest position (3 km while driving), since 
 leaves the previous one behind.
 
 Known limit: a drive that starts while the car is asleep is picked up late, by up to the idle
-check interval. Tesla's Fleet Telemetry (streaming, about $0.007 per car-hour) fixes that and
-costs less, but needs a long-running server of its own; the logger takes snapshots from any
-source, so telemetry can feed it later without a rewrite.
+check interval. Tesla's Fleet Telemetry (streaming, billed per signal; see Pure data logger above)
+fixes that and costs less, but needs a long-running server of its own; the logger takes snapshots
+from any source, so telemetry can feed it later without a rewrite.
 
 **Live driving data, decided 2026-11-30**: Fleet Telemetry comes right after car controls, since it
 needs the same two pieces (messages signed with TeslaLink's key, and that key on the car), plus an
 always-on public server with its own domain and TLS certificate (not Vercel) and car software
 2024.26 or newer. Until then the 15-second readings while driving stay as they are.
+
+## How drives are logged
+
+A parked car is read every 15 minutes at most, and less once it sleeps, so a drive is often first
+seen already under way, and a short move can fall entirely between two readings. Decided
+2026-12-01, after a day on which each of one car's trips came out as a guessed drive plus a real
+one (one of them 980 minutes long), parking moves got the whole 16 minutes between readings as
+their duration, and energy came out at 32 Wh/km. The rules live in `web/src/core/stateMachine.ts`,
+`logger.ts` and `summarizers.ts`; `web/src/core/replay.test.ts` replays that day (coordinates
+moved, addresses dropped) and checks them.
+
+- **A drive first seen moving starts where the car was parked.** If the car was last seen parked
+  recently enough, the drive is folded back to that spot and odometer. The car counts as parked
+  at its last reading, or at any later status check that found it asleep or offline. Both cars
+  report "offline", not "asleep", while they sleep at home, so offline counts too. A check
+  during a drive doesn't count.
+  - "Recently enough" means the longest the logger leaves a parked car unread, plus ten minutes.
+    That's 36 minutes at the server's defaults.
+  - The departure is estimated by covering the missed distance at 40 km/h, back from the first
+    moving reading. It's never placed before the car was last known parked.
+  - The drive's first position is that parked reading, moved to the estimated time
+    (`source = 'inferred'`), and the drive is marked `start_estimated`. That position counts for
+    the start's time, place and odometer, but never for speed, power or temperatures.
+  - The car's state reads "driving" from the estimated time too, like the drive, but never from
+    before the state it leaves began (a status check can find a car that was being left to sleep
+    online after the parked reading the drive folds back to).
+  - The parked reading's battery and range count as the start's when it's under an hour old and
+    nothing was charged since. Otherwise they're extrapolated from the rate the seen part of the
+    drive used them. That needs at least a kilometre seen and a believable rate; without it, the
+    drive has no energy figure.
+  - This applies to a gap of any length (a 3-minute gap used to lose the start of a drive).
+  - A charge in the gap is still logged, at the parked spot, ending before the drive left.
+- **A move seen only as two parked readings in different places** (100 m or more on the
+  odometer; it used to take 200 m) is an inferred drive. Its start and end mark the window it
+  happened in: from when the car was last known parked to the reading that found it moved.
+  - It has no duration, average speed or energy, and doesn't count towards driving time.
+  - When the gap is longer than the folding window (say the poller was down), a drive found
+    moving gets the gap as an inferred drive and starts at its own first reading.
+- **Where a drive ends.** Normally at the parked reading that follows it.
+  - If that reading came more than 5 minutes after the last moving one, the drive ends once the
+    remaining distance is covered at 40 km/h.
+  - A car found asleep mid-drive ended the drive where it was last seen.
+  - The parked reading is stored once, as the drive's last position, not again as a parked one.
+- **Moving** means in D, R or N, or no gear reported but a speed above zero. A speed Tesla leaves
+  out is unknown, not zero; only Park means standing still.
+- **Power drawn after a drive no longer keeps the car awake.** It's the cabin and battery winding
+  down. Counting it as a reason to stay awake kept the car awake and read every 15 minutes.
+- **Elevation**: the Fleet API doesn't report it, so ascent and descent are empty, not 0.
+
+**Energy used** is rated range lost × the car's consumption per rated km. That's the car's own
+accounting of the battery, so it includes the cabin and everything else the drive used.
+Integrating the power readings (as the logger did before) misses most accelerations and regen at
+one reading every 15 seconds.
+- The start is the first reading's range, or the estimate above. The end is the lowest of the
+  last three readings, since the range bounces up a little right after stopping.
+- Under a kilometre there's no figure, and no efficiency is shown either.
+- Period totals take efficiency only from drives that have an energy figure, and report how many
+  kilometres that covers. Driving time counts followed drives only; distance counts all drives.
+
+**Consumption per rated km** is learned from AC charges: energy added over range added.
+- Each charge is read from its first reading to its last one at or below 95% (above that the car
+  balances the pack), and only charges that gained at least 10 points count. A charge without
+  readings is judged by its totals, as before. DC fast charges are left out.
+- The most common value wins, needing more agreement at finer precision. The logger reads the
+  last 40 AC charges.
+- The charge-energy counter is summed across resets, so a session that restarts its count isn't
+  undercounted.
+- When the learned figure changes, every closed, followed drive of that car is restated with it.
+  A drive first seen moving is summarized again from its readings, since only its first
+  (inferred) position says how its start was known: one whose start couldn't be worked out keeps
+  no energy, and one whose start was worked out stays an estimate.
+
+**Until a car has learned its own figure**, a typical one for its model and trim stands in, and
+its drives are marked `energy_estimated`. So far only the Model 3 rear-wheel drive (trim "50") has
+one: 0.131 kWh per rated km. That's about 57 kWh usable over the EPA's 272 mi (437.7 km), and a
+steady-speed stretch of a logged drive gave 0.133.
+- Other cars, the Model Y Performance among them, show no drive energy until they've learned their
+  own figure from charges.
+- The trim comes from the latest reading, since the stored vehicle config doesn't keep it.
+- The default is never saved as the car's own figure.
+
+**Deploying**: the two new columns (`drives.start_estimated` and `drives.energy_estimated`, both
+false by default, so older clients and old rows are unaffected) come from
+`20261201120000_drive_tracking.sql`. It must be applied before this code deploys, because the
+poller writes both with every drive. Drives logged before keep their old figures (durations of
+inferred drives, power-integrated energy) until something restates them. The site doesn't show
+that old energy: until a car has learned its own figure, a followed drive whose energy isn't
+marked as an estimate can only be a power-integrated one, so the screens leave it out of the
+drive, the totals and the yardstick (`withShownEnergy` in `web/src/data/drives.ts`).
 
 ## Running it
 
@@ -393,8 +528,26 @@ Done:
   before this code deployed; any later migration the code reads must likewise go first, since
   Supabase refuses a whole read that names a missing column. Icons
   come from Lucide (`lucide-react`, ISC, pinned), drawn with square caps and mitred joins.
+- **Drive tracking (2026-12-01)**: drives first seen moving fold back to where the car was parked,
+  parking moves are windows without a duration, drives end when the car arrived, energy comes from
+  rated range lost, and consumption is learned from charges' readings, with a Model 3 RWD default
+  until then. See How drives are logged. The core and its tests are done, including a replay of a
+  real day.
 
 Not done or not verified:
+- **Drive tracking** isn't deployed: `20261201120000_drive_tracking.sql` isn't applied yet, and
+  must go first. The shared row converters in `web/src/data/rows.ts` map `start_estimated` and
+  `energy_estimated` both ways, for the site and the server's store alike.
+  - Drives logged before it keep their old figures until the car learns its own consumption. The
+    screens (site and iOS app) hide their power-integrated energy meanwhile, but the rows still
+    hold it. A one-time repair of the affected car's rows to what the replay logs (folded starts,
+    the model's typical figure marked as an estimate, parking moves without a duration) is
+    written and waits on the owner.
+  - In the replay the morning trip comes to 110 Wh/km and the first trip to ~124. Its parked
+    reading is 16 minutes old with nothing charged, so it counts as fresh and is used as measured:
+    it was taken about 6 minutes before the estimated departure, and the ~156 Wh/km of the
+    unseen first 6.6 km (a cabin at 30 °C being cooled) is real consumption, not drift. The
+    107–110 first aimed for came from the followed part alone. Kept as is.
 - **Refresh now, Wake, the extras and Check keys** haven't run against Tesla yet. Tesla doesn't
   document the nearby-chargers, release-notes or fleet-status answers field by field, so their
   parsers take what's there and well-typed (`web/src/core/fleet/extras.ts`). Its docs don't name
@@ -408,7 +561,9 @@ Not done or not verified:
 - A real Tesla account and car: decoding is tested against the hand-written sample only.
 - China: registering needs a separate developer app at developer.tesla.cn, so Server setup
   offers North America and Europe only.
-- The vehicle endpoint's pricing category (it sets the cost of the sleep checks).
+- **Free request counting** isn't deployed: `20261201130000_free_requests.sql` (adds
+  `api_usage.free_requests`) should be applied before the code that writes it. If the code goes
+  first, the poller keeps the billed counts and drops the free ones until the column exists.
 - Pausing logging per car works from Settings › Tesla accounts, but changing the polling
   intervals still means editing `user_settings.logger_settings` by hand; there's no screen yet.
 - The iOS app still logs on its own; moving it onto this server comes after the web.

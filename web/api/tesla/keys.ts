@@ -1,6 +1,7 @@
 // GET /api/tesla/keys?accountId: whether each of an account's cars has TeslaLink's virtual key, and
 // whether it only takes signed commands. Car controls need the key on the car: the owner adds it
-// from the Tesla app (https://tesla.com/_ak/<site domain>). One billed request.
+// from the Tesla app (https://tesla.com/_ak/<site domain>). One request (fleet_status), which Tesla
+// doesn't charge for; it's counted with the free ones.
 
 import type { FleetRegion } from "../../src/core/fleet/accounts.js";
 import { FleetError } from "../../src/core/fleet/client.js";

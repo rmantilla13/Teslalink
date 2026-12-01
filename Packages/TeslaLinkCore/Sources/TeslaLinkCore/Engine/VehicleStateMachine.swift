@@ -128,6 +128,11 @@ public enum SleepBlocker: String, Sendable, Equatable {
 ///
 /// It never does I/O: feed it events, apply the effects it returns, and schedule
 /// the next fetch according to `nextPoll`.
+///
+/// The server's port (web/src/core/stateMachine.ts) has since diverged on purpose: it folds a
+/// drive first seen already moving into the last parked reading, estimates departure and arrival
+/// times, and drops the "drawing power" sleep blocker. This one only runs the demo, so it keeps
+/// the simpler rules.
 public struct VehicleStateMachine: Sendable {
     public private(set) var state: LoggerState = .start
     public private(set) var nextPoll = PollPlan(.statusOnly, after: 0)

@@ -73,6 +73,28 @@ export function dayLabel(t: number, now = Date.now(), long = false): string {
 export const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 export const dateTime = (t: number) => new Date(t).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+/** "about 2:14 PM" for a start that was estimated (the car was first seen already moving),
+ *  "2:14 PM" otherwise. */
+export const startTime = (t: number, estimated?: boolean | null) => (estimated ? `about ${time(t)}` : time(t));
+
+/** "between 7:05 PM and 7:21 PM": when an inferred drive happened. With the weekday when the
+ *  window runs past midnight: "between Mon 9:29 PM and Tue 1:49 PM". */
+export function windowText(from: number, to: number): string {
+  if (startOfDay(from) === startOfDay(to)) return `between ${time(from)} and ${time(to)}`;
+  const at = (t: number) => new Date(t).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return `between ${at(from)} and ${at(to)}`;
+}
+
+/** Marks a figure that rests on an estimate: "≈2.01". A dash stays a dash. */
+export const approx = (text: string, estimated?: boolean | null) => (estimated && text !== DASH ? `≈${text}` : text);
+
+/** "From 15 of 22 km": how much of a period's distance its efficiency speaks for, when that's
+ *  noticeably less than all of it (drives without an energy figure don't count). */
+export function efficiencyCoverage(f: Fmt, energyKm: number, totalKm: number, efficiency: number | null): string | undefined {
+  if (efficiency == null || totalKm <= 0 || energyKm >= totalKm * 0.9) return undefined;
+  return `From ${f.distanceValue(energyKm, 0)} of ${f.distance(totalKm, 0)}`;
+}
+
 /** "Updated 2 min ago". */
 /** How long until t, rounded for a glance: "now", "in 12 min", "in 2 h". */
 export function inAbout(t: number, now = Date.now()): string {
