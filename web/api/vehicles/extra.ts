@@ -23,7 +23,7 @@ export async function GET(req: Request): Promise<Response> {
     if (!car) return json({ error: "That car isn't linked to you." }, 404);
     if (!car.account_id) return json({ error: "That car's Tesla account isn't connected." }, 409);
     if (car.latest_state === "asleep" || car.latest_state === "offline") {
-      return json({ error: "The car is asleep. This needs it awake, and TeslaLink doesn't wake it." }, 409);
+      return json({ error: "The car is asleep. This needs it awake, and FZERO doesn't wake it." }, 409);
     }
     const { data: acc } = await db.from("tesla_accounts").select("id,user_id,region").eq("id", car.account_id).maybeSingle();
     if (!acc) return json({ error: "That car's Tesla account isn't connected." }, 409);
@@ -36,10 +36,10 @@ export async function GET(req: Request): Promise<Response> {
       // which include locations) so the first real ones can be checked against the parsers.
       console.log(`${kind} answer fields:`, raw && typeof raw === "object" ? Object.keys(raw).join(",") : typeof raw);
       const parsed = kind === "chargers" ? chargingSitesFrom(raw)?.slice(0, 8) : releaseNotesFrom(raw);
-      if (parsed == null) return json({ error: "Tesla's answer wasn't what TeslaLink expected. It's logged (field names only) to fix the reader." }, 502);
+      if (parsed == null) return json({ error: "Tesla's answer wasn't what FZERO expected. It's logged (field names only) to fix the reader." }, 502);
       return json(kind === "chargers" ? { sites: parsed } : { notes: parsed });
     } catch (e) {
-      if (e instanceof FleetError && e.code === "vehicle_unavailable") return json({ error: "The car is asleep. This needs it awake, and TeslaLink doesn't wake it." }, 409);
+      if (e instanceof FleetError && e.code === "vehicle_unavailable") return json({ error: "The car is asleep. This needs it awake, and FZERO doesn't wake it." }, 409);
       if (e instanceof FleetError) return json({ error: `Tesla didn't answer: ${e.message}` }, 502);
       throw e;
     } finally {

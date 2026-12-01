@@ -193,7 +193,7 @@ const GENERIC_ERROR_REASON: Record<errs.GenericError_E, string> = {
   [errs.GenericError_E.GENERICERROR_ALREADY_ON]: "it's already on",
   [errs.GenericError_E.GENERICERROR_DISABLED_FOR_USER_COMMAND]: "it's turned off for remote commands on this car",
   [errs.GenericError_E.GENERICERROR_VEHICLE_NOT_IN_PARK]: "the car isn't in Park",
-  [errs.GenericError_E.GENERICERROR_UNAUTHORIZED]: "TeslaLink's key isn't allowed to do that",
+  [errs.GenericError_E.GENERICERROR_UNAUTHORIZED]: "FZERO's key isn't allowed to do that",
   [errs.GenericError_E.GENERICERROR_NOT_ALLOWED_OVER_TRANSPORT]: "the car doesn't allow it over the internet",
 };
 

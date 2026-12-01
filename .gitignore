@@ -17,3 +17,6 @@ private-key.pem
 
 # Claude Code worktrees from other sessions
 .claude/worktrees/
+
+# TestFlight archives (scripts/testflight.sh)
+/build/

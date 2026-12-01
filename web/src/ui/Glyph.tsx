@@ -67,14 +67,3 @@ export function Glyph({ name, size = 16, nav = false, className }: { name: Glyph
   const Icon = ICONS[name];
   return <Icon className={className} size={size} strokeWidth={nav ? 1.8 : 2} strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true" />;
 }
-
-/** The steel wedge over a light bar. */
-export function LogoMark({ width = 42 }: { width?: number }) {
-  return (
-    <svg width={width} height={(width * 64) / 96} viewBox="0 0 96 64" aria-hidden="true">
-      <polygon points="4,44 4,37 58,17 92,29 92,44" fill="var(--steel)" />
-      <polygon points="58,17 92,29 92,44 70,44" fill="#5b646c" />
-      <rect x="4" y="50" width="88" height="3" fill="var(--lightbar)" />
-    </svg>
-  );
-}

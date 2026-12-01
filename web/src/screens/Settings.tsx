@@ -53,7 +53,7 @@ function DataPanel() {
     try {
       const json = await source.exportJSON();
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-      const a = Object.assign(document.createElement("a"), { href: url, download: `teslalink-${new Date().toISOString().slice(0, 10)}.json` });
+      const a = Object.assign(document.createElement("a"), { href: url, download: `fzero-${new Date().toISOString().slice(0, 10)}.json` });
       a.click();
       URL.revokeObjectURL(url);
     } finally {
@@ -76,10 +76,10 @@ function PhotoCredits() {
   return (
     <Panel title="Credits" lightbar={false}>
       <span className="caption">
-        A Model 3 or Model Y is shown in its own paint by Tesla's configurator, in its own wheels when TeslaLink knows them. Other cars,
+        A Model 3 or Model Y is shown in its own paint by Tesla's configurator, in its own wheels when FZERO knows them. Other cars,
         which the configurator can't draw, and any car until it has reported its paint, get a photo of their model from Wikimedia
         Commons, with the background removed and scaled down. Maps and street addresses are © OpenStreetMap contributors (addresses
-        looked up with Nominatim). Icons are from Lucide (ISC licence). Tesla and its model names are trademarks of Tesla, Inc.; TeslaLink isn't affiliated with Tesla.
+        looked up with Nominatim). Icons are from Lucide (ISC licence). Tesla and its model names are trademarks of Tesla, Inc.; FZERO isn't affiliated with Tesla.
       </span>
       <ul className="credits">
         {Object.values(VEHICLE_PHOTOS).map((p) => (

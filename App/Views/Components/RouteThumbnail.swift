@@ -2,9 +2,12 @@ import SwiftUI
 import TeslaLinkCore
 
 /// Small route drawing for list rows, from a drive's simplified `routePreview`.
-/// Live drives draw in ion with a glowing end; reconstructed drives draw a dashed straight line.
+/// The drive in progress draws in ion with a glowing end; reconstructed drives draw a dashed
+/// straight line.
 struct RouteThumbnail: View {
     let drive: Drive
+    /// The drive in progress (open while the car drives), not just any drive without an end.
+    var live = false
     var size = CGSize(width: 52, height: 40)
 
     var body: some View {
@@ -19,9 +22,9 @@ struct RouteThumbnail: View {
                 ctx.stroke(path, with: .color(TL.Palette.edgeStrong), style: StrokeStyle(lineWidth: 2, dash: [3, 3]))
                 return
             }
-            let color = drive.isOpen ? TL.Palette.ion : TL.Palette.steel
+            let color = live ? TL.Palette.ion : TL.Palette.steel
             ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            if drive.isOpen, let end = pts.last {
+            if live, let end = pts.last {
                 ctx.fill(Path(ellipseIn: CGRect(x: end.x - 7, y: end.y - 7, width: 14, height: 14)), with: .color(TL.Palette.ion.opacity(0.25)))
                 ctx.fill(Path(ellipseIn: CGRect(x: end.x - 3, y: end.y - 3, width: 6, height: 6)), with: .color(TL.Palette.ion))
             }

@@ -17,9 +17,6 @@ struct TeslaLinkApp: App {
             // Inactive still means on screen (a system alert, Control Center): keep the data live.
             model.scenePhaseChanged(active: phase != .background)
         }
-        .backgroundTask(.appRefresh(AppModel.refreshTaskID)) {
-            await model.handleBackgroundRefresh()
-        }
     }
 }
 
@@ -65,11 +62,20 @@ struct RootView: View {
         }
     }
 
+    /// Nobody signed in and not in the demo: the sign-in screen instead of the app.
+    private var showsSignIn: Bool { !model.isDemo && !model.isSignedIn }
+
     var body: some View {
         ZStack {
-            if !model.isSignedIn {
-                NavigationStack { OnboardingView() }
-                    .environment(\.duoSplit, duoPanes ? geometry.hingeX : nil)
+            if showsSignIn {
+                if model.authState == .loading {
+                    // A sign-in link being traded for a session.
+                    SigningInView()
+                } else {
+                    // Signed out: the email sign-in, and the demo car. Leaving the demo comes back here.
+                    NavigationStack { SignInView() }
+                        .environment(\.duoSplit, duoPanes ? geometry.hingeX : nil)
+                }
             } else if sidebar {
                 SidebarRoot()
             } else {
@@ -96,20 +102,21 @@ struct RootView: View {
             }
         }
         .onGeometryChange(for: PaneGeometry.self) { PaneGeometry(size: $0.size, insets: $0.safeAreaInsets) } action: { geometry = $0 }
-        // A developer app's setup link (from the partner script, a QR code): reviewed, never
-        // applied silently.
-        .onOpenURL { url in
-            if let link = FleetSetupLink(url: url) { model.pendingSetupLink = SetupLinkRequest(link: link) }
+        // Signing in, or picking the demo, starts on the Car screen with nothing picked from
+        // whatever was on screen before.
+        .onChange(of: showsSignIn) { _, signIn in
+            guard !signIn else { return }
+            tab = .car
+            pane = PaneSelection()
         }
-        .fullScreenCover(item: Binding(get: { model.pendingSetupLink }, set: { model.pendingSetupLink = $0 })) { request in
-            SetupLinkReview(link: request.link)
-                .environment(\.duoSplit, duoPanes ? geometry.hingeX : nil)
-        }
+        // The sign-in link from the email (teslalink://auth/callback).
+        .onOpenURL { url in model.handle(url: url) }
         .background(HingeObserver(state: $hinge).frame(width: 0, height: 0).accessibilityHidden(true))
         .overlay(alignment: .top) {
             if DebugLaunch.geometry { GeometryReadout(geometry: geometry, hinge: hinge) }
         }
         .tint(TL.Palette.ion)
+        .preferredColorScheme(model.settings.theme.colorScheme)
         .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

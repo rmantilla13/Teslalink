@@ -18,7 +18,7 @@ export function WakeButton({ vin, name }: { vin: string; name: string }) {
     setNote(null);
     try {
       const r = await api.wakeCar(vin);
-      setNote(!r.scheduled ? "Woken. TeslaLink is reading the car right now; it shows here with the next reading"
+      setNote(!r.scheduled ? "Woken. FZERO is reading the car right now; it shows here with the next reading"
         : r.state === "online" ? "Awake: the next reading comes within a minute or two"
         : "Waking: it takes up to 30 seconds; the next reading comes within a minute or two");
       source.reload();

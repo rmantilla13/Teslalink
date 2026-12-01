@@ -31,7 +31,7 @@ export async function GET(req: Request): Promise<Response> {
       const raw = await client.fleetStatus(list.map((c) => c.vin));
       console.log("fleet_status answer fields:", raw && typeof raw === "object" ? Object.keys(raw).join(",") : typeof raw);
       const status = keyStatusFrom(raw, list.map((c) => c.vin));
-      if (status == null) return json({ error: "Tesla's answer wasn't what TeslaLink expected. It's logged (field names only) to fix the reader." }, 502);
+      if (status == null) return json({ error: "Tesla's answer wasn't what FZERO expected. It's logged (field names only) to fix the reader." }, 502);
       return json({
         cars: status.map((s, i) => ({ vin: s.vin, displayName: list[i].display_name, paired: s.paired, protocolRequired: s.protocolRequired, firmware: s.firmware })),
         pairingLink: pairingLink(),

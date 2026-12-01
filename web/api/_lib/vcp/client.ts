@@ -97,11 +97,11 @@ const SYNC_FAULTS = new Set<number>([
 const FAULT_WORDS: Record<number, string> = {
   [F.MESSAGEFAULT_ERROR_BUSY]: "the car was busy",
   [F.MESSAGEFAULT_ERROR_TIMEOUT]: "a part of the car didn't respond in time",
-  [F.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID]: "the car doesn't know TeslaLink's key",
-  [F.MESSAGEFAULT_ERROR_INACTIVE_KEY]: "TeslaLink's key is inactive on this car",
+  [F.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID]: "the car doesn't know FZERO's key",
+  [F.MESSAGEFAULT_ERROR_INACTIVE_KEY]: "FZERO's key is inactive on this car",
   [F.MESSAGEFAULT_ERROR_INVALID_SIGNATURE]: "the car didn't accept the message's signature",
   [F.MESSAGEFAULT_ERROR_INVALID_TOKEN_OR_COUNTER]: "the message's counter was out of step with the car",
-  [F.MESSAGEFAULT_ERROR_INSUFFICIENT_PRIVILEGES]: "TeslaLink's key isn't allowed to do that on this car",
+  [F.MESSAGEFAULT_ERROR_INSUFFICIENT_PRIVILEGES]: "FZERO's key isn't allowed to do that on this car",
   [F.MESSAGEFAULT_ERROR_INVALID_DOMAINS]: "the message went to the wrong part of the car",
   [F.MESSAGEFAULT_ERROR_INVALID_COMMAND]: "the car didn't recognise the command",
   [F.MESSAGEFAULT_ERROR_DECODING]: "the car couldn't decode the message",
@@ -126,7 +126,7 @@ const FAULT_WORDS: Record<number, string> = {
 };
 const faultWords = (fault: number) => FAULT_WORDS[fault] ?? `the car reported fault ${fault}`;
 
-const NOT_PAIRED = "This car doesn't have TeslaLink's key yet. Add it with the pairing link, then try again.";
+const NOT_PAIRED = "This car doesn't have FZERO's key yet. Add it with the pairing link, then try again.";
 const ASLEEP = "The car is asleep. Wake it, then try again.";
 const UNENCRYPTED = "The car's answer wasn't encrypted (older car software), so this relies on Tesla's server reporting it truthfully.";
 
@@ -162,7 +162,7 @@ export function readCommandReply(reply: um.RoutableMessage, ctx: {
 
   // 1. Is it the answer to this message? Go drops anything else and times out.
   const mismatch = replyMismatch(reply, ctx.sent);
-  if (mismatch) return maybe(`TeslaLink couldn't match the car's answer to the command (${mismatch})`);
+  if (mismatch) return maybe(`FZERO couldn't match the car's answer to the command (${mismatch})`);
 
   // 2. Fresh session info, verified, before the fault is looked at (Go checkForSessionUpdate), so
   //    the next message is signed with what the car expects. Untagged or stale info is ignored.
@@ -194,7 +194,7 @@ export function readCommandReply(reply: um.RoutableMessage, ctx: {
       });
       encrypted = true;
     } catch (e) {
-      if (e instanceof ResponseDecryptError) return maybe("TeslaLink couldn't verify the car's answer");
+      if (e instanceof ResponseDecryptError) return maybe("FZERO couldn't verify the car's answer");
       throw e;
     }
   }
@@ -218,7 +218,7 @@ export function readCommandReply(reply: um.RoutableMessage, ctx: {
   if (operation === um.OperationStatus_E.OPERATIONSTATUS_WAIT) return out({ kind: "retry", reason: "the car was busy", rehandshake: false, didNotRun: true });
   // ERROR without a fault carries on to the domain's answer, as in Go.
   if (operation !== um.OperationStatus_E.OPERATIONSTATUS_OK && operation !== um.OperationStatus_E.OPERATIONSTATUS_ERROR) {
-    return out({ kind: "done", outcome: "error", detail: `The car sent a status TeslaLink doesn't know (${operation}).` });
+    return out({ kind: "done", outcome: "error", detail: `The car sent a status FZERO doesn't know (${operation}).` });
   }
 
   // 5. The domain's own answer.
@@ -307,7 +307,7 @@ export class CommandClient {
       try {
         session = await this.store.get(domain);
       } catch {
-        return result("error", "TeslaLink couldn't read the car's session.");
+        return result("error", "FZERO couldn't read the car's session.");
       }
       if (session && (!sessionLooksValid(session) || counterExhausted(session))) session = null;
       if (!session) {
@@ -344,7 +344,7 @@ export class CommandClient {
           floor = await this.store.get(domain);
           await this.store.drop(domain);
         } catch {
-          return result("error", "TeslaLink couldn't reset the car's session.");
+          return result("error", "FZERO couldn't reset the car's session.");
         }
       }
     }
@@ -386,7 +386,7 @@ export class CommandClient {
       const read = readHandshakeReply(reply, { app: this.appKey, vin: this.vin, sent, timing });
       switch (read.kind) {
         case "not_paired": return fail("not_paired", NOT_PAIRED);
-        case "invalid": return fail("error", `TeslaLink couldn't verify the car's handshake: ${read.reason}.`);
+        case "invalid": return fail("error", `FZERO couldn't verify the car's handshake: ${read.reason}.`);
         case "fault":
           if (HANDSHAKE_RETRY_FAULTS.has(read.fault)) {
             lastReason = faultWords(read.fault);
@@ -405,14 +405,14 @@ export class CommandClient {
             }
             await this.store.put(session);
           } catch {
-            return fail("error", "TeslaLink couldn't save the car's session.");
+            return fail("error", "FZERO couldn't save the car's session.");
           }
           return { ok: true, session, requests };
         }
       }
     }
-    if (lastReason === null) return fail("error", "Ran out of time before TeslaLink could reach the car.");
-    return fail("error", `${capitalise(lastReason)}, so TeslaLink couldn't start a session with the car. Try again in a moment.`);
+    if (lastReason === null) return fail("error", "Ran out of time before FZERO could reach the car.");
+    return fail("error", `${capitalise(lastReason)}, so FZERO couldn't start a session with the car. Try again in a moment.`);
   }
 
   /** One command message: spend a counter, sign, send, read the answer. */
@@ -433,7 +433,7 @@ export class CommandClient {
     try {
       counter = await this.store.reserve(domain, stored);
     } catch {
-      return { kind: "not_sent", result: { outcome: "error", detail: "TeslaLink couldn't reserve a message counter for the car.", attempts: 0 } };
+      return { kind: "not_sent", result: { outcome: "error", detail: "FZERO couldn't reserve a message counter for the car.", attempts: 0 } };
     }
     const session: SessionState = { ...stored, counter };
 
@@ -449,7 +449,7 @@ export class CommandClient {
     let requestId: Uint8Array;
     if (split) {
       const d = signDetached({ ...input, nonce: this.randomBytes(NONCE_BYTES) });
-      if (!d) return { kind: "not_sent", result: { outcome: "error", detail: "TeslaLink couldn't sign the command.", attempts: 0 } };
+      if (!d) return { kind: "not_sent", result: { outcome: "error", detail: "FZERO couldn't sign the command.", attempts: 0 } };
       field10 = d.ciphertext;
       requestId = d.requestId;
       sigType = { case: "AESGCMDetachedData", value: { nonce: d.nonce, counter, expiresAt, tag: d.tag, prefix: d.prefix } };
@@ -488,7 +488,7 @@ export class CommandClient {
         // The verdict stands; only the correction is lost, and the next message resyncs again.
         if (read.verdict.kind === "retry") {
           return read.verdict.didNotRun
-            ? { kind: "done", outcome: "error", detail: `${capitalise(read.verdict.reason)}, and TeslaLink couldn't save the car's session.`, method }
+            ? { kind: "done", outcome: "error", detail: `${capitalise(read.verdict.reason)}, and FZERO couldn't save the car's session.`, method }
             : { kind: "done", outcome: "maybe", detail: `${capitalise(read.verdict.reason)}, so the command may or may not have run.`, method };
         }
       }
@@ -522,7 +522,7 @@ function transportFailure(res: Exclude<TransportResult, { kind: "reply" }>, comm
     case "asleep": return { outcome: "asleep", detail: ASLEEP };
     case "not_supported": return { outcome: "error", detail: "This car doesn't support signed commands." };
     case "rate_limited": return { outcome: "refused", detail: "Tesla's limit on commands for this car was reached. Try again in a minute." };
-    case "forbidden": return { outcome: "refused", detail: `Tesla refused it: this account hasn't granted TeslaLink control access. Use Settings › Tesla accounts › Grant control access. (${res.detail})` };
+    case "forbidden": return { outcome: "refused", detail: `Tesla refused it: this account hasn't granted FZERO control access. Use Settings › Tesla accounts › Grant control access. (${res.detail})` };
     case "maybe":
     case "relay_timeout": return commandSent
       ? { outcome: "maybe", detail: `${res.detail}, so the command may or may not have run.` }

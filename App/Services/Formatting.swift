@@ -52,10 +52,13 @@ struct Fmt {
         guard let bar else { return "–" }
         return units == .metric ? bar.formatted(.number.precision(.fractionLength(1))) + " bar" : "\(Int((bar * 14.5038).rounded())) psi"
     }
+    /// "1 h 05 min", "34 min" (as web/src/ui/format.ts): rounded to the minute first, so 59.6
+    /// minutes is "1 h 00 min".
     func duration(minutes: Double?) -> String {
-        guard let m = minutes else { return "–" }
-        let h = Int(m) / 60, mm = Int(m.rounded()) % 60
-        return h > 0 ? "\(h) h \(mm) min" : "\(mm) min"
+        guard let m = minutes, m.isFinite else { return "–" }
+        let total = Int(m.rounded())
+        let h = total / 60, mm = total % 60
+        return h > 0 ? "\(h) h \(String(format: "%02d", mm)) min" : "\(mm) min"
     }
     func money(_ v: Double?, currency: String = Locale.current.currency?.identifier ?? "USD") -> String {
         guard let v else { return "–" }
@@ -63,7 +66,7 @@ struct Fmt {
     }
 }
 
-extension LoggerState {
+extension StateRecord.Kind {
     var color: Color {
         switch self {
         case .driving: TL.Palette.ion
@@ -71,7 +74,7 @@ extension LoggerState {
         case .updating: TL.Palette.amber
         case .asleep, .suspended: TL.Palette.sleep
         case .offline: TL.Palette.edgeStrong
-        case .online, .start: TL.Palette.steel
+        case .online: TL.Palette.steel
         }
     }
 
@@ -83,7 +86,20 @@ extension LoggerState {
         case .asleep: "moon.zzz.fill"
         case .suspended: "moon"
         case .offline: "wifi.slash"
-        case .online, .start: "car.fill"
+        case .online: "car.fill"
+        }
+    }
+
+    /// The state chip's words, as on the website.
+    var label: String {
+        switch self {
+        case .driving: "Driving"
+        case .charging: "Charging"
+        case .online: "Online"
+        case .asleep: "Asleep"
+        case .suspended: "Letting car sleep"
+        case .offline: "Offline"
+        case .updating: "Updating"
         }
     }
 }

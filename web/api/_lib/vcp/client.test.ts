@@ -523,7 +523,7 @@ describe("client: reading replies (§5)", () => {
     expect(verdict(F.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID)).toMatchObject({ kind: "done", outcome: "not_paired" });
     expect(verdict(F.MESSAGEFAULT_ERROR_RESPONSE_MTU_EXCEEDED)).toMatchObject({ kind: "done", outcome: "maybe" });
     expect(verdict(F.MESSAGEFAULT_ERROR_REPEATED_COUNTER)).toMatchObject({ kind: "done", outcome: "maybe" });
-    expect(verdict(F.MESSAGEFAULT_ERROR_INSUFFICIENT_PRIVILEGES)).toEqual({ kind: "done", outcome: "error", detail: "The car turned the command away: TeslaLink's key isn't allowed to do that on this car." });
+    expect(verdict(F.MESSAGEFAULT_ERROR_INSUFFICIENT_PRIVILEGES)).toEqual({ kind: "done", outcome: "error", detail: "The car turned the command away: FZERO's key isn't allowed to do that on this car." });
     expect(verdict(F.MESSAGEFAULT_ERROR_REMOTE_ACCESS_DISABLED)).toMatchObject({ kind: "done", outcome: "error", detail: expect.stringContaining("remote access is turned off") });
     expect(verdict(99)).toMatchObject({ kind: "done", outcome: "error", detail: expect.stringContaining("fault 99") });
   });

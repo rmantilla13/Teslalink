@@ -84,7 +84,7 @@ export function authorizationURL(config: FleetAppConfig, pkce: PKCE): string {
 /** The code from the redirect back from Tesla, after checking it answers our own request. */
 export function codeFromCallback(callbackURL: string, expectedState: string): string {
   const q = new URL(callbackURL).searchParams;
-  if (q.get("state") !== expectedState) throw new AuthError("state_mismatch", "This sign-in didn't come from TeslaLink's request.");
+  if (q.get("state") !== expectedState) throw new AuthError("state_mismatch", "This sign-in didn't come from FZERO's request.");
   const code = q.get("code");
   if (!code) throw new AuthError("missing_code", q.get("error_description") ?? q.get("error") ?? "Tesla didn't return a sign-in code.");
   return code;

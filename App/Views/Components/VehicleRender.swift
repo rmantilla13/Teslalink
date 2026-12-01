@@ -1,221 +1,181 @@
 import SwiftUI
 import TeslaLinkCore
 
-/// Hero image: the real paint & wheels from Tesla's configurator compositor, with the
-/// drawn "live" top-down view as the alternative (and fallback when offline).
-struct VehicleHeroView: View {
-    let vehicle: Vehicle?
-    let snapshot: VehicleSnapshot?
-    let units: UnitSystem
-    @State private var mode: Mode = .photo
-    @State private var angle: VehicleImage.View = .threeQuarter
-
-    enum Mode: String, CaseIterable { case photo = "Photo", live = "Live" }
-
-    var config: VehicleConfig? { snapshot?.config ?? vehicle?.config }
-
-    var body: some View {
-        // Car artboard: a 176 pt stage with a soft floor light, Photo / Live in its top corner.
-        ZStack {
-            Ellipse()
-                .fill(RadialGradient(colors: [TL.Palette.lightbar.opacity(0.16), .clear], center: .center, startRadius: 0, endRadius: 160))
-                .frame(height: 60)
-                .padding(.horizontal, 30)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, 6)
-                .accessibilityHidden(true)
-            switch mode {
-            case .photo:
-                if let config, let url = VehicleImage.url(for: config, view: angle) {
-                    AsyncImage(url: url, transaction: Transaction(animation: .easeInOut)) { phase in
-                        switch phase {
-                        case let .success(img): img.resizable().scaledToFit().transition(.opacity)
-                        case .failure: live
-                        default: ProgressView()
-                        }
-                    }
-                    .padding(.horizontal, TL.Space.s6)
-                    .gesture(DragGesture(minimumDistance: 30).onEnded { g in rotate(g.translation.width < 0) })
-                } else {
-                    live
-                }
-            case .live:
-                live
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 176)
-        .overlay(alignment: .topTrailing) {
-            TLSegmented(options: Mode.allCases, selection: $mode, compact: true) { $0.rawValue }
-        }
-        .animation(.spring, value: mode)
-    }
-
-    private var live: some View {
-        TopDownCarView(snapshot: snapshot, paint: .paint(config?.exteriorColor), units: units)
-    }
-
-    private func rotate(_ forward: Bool) {
-        let all = VehicleImage.View.allCases
-        guard let i = all.firstIndex(of: angle) else { return }
-        withAnimation { angle = all[(i + (forward ? 1 : all.count - 1)) % all.count] }
-    }
-}
-
-/// A drawn top-down car that mirrors the live state: open doors and trunks, charge port,
-/// tire pressures, lock and sentry status.
-struct TopDownCarView: View {
-    let snapshot: VehicleSnapshot?
-    var paint: Color = .gray
-    var units: UnitSystem = .metric
+/// The car on the Car screen (web/src/ui/CarRender.tsx). Best first, as `VehicleImage.choices` lists
+/// them: Tesla's configurator render in the car's own paint (cropped to where the car sits), a
+/// photo of its model from the TeslaLink site, then the drawn steel side view. An image that fails
+/// to load is skipped. The car stands on a floor light that turns green and pulses while it
+/// charges, and ion while the charge port is open.
+struct VehicleVisual: View {
+    let vin: String
+    let config: VehicleConfig?
+    let name: String
+    var charging = false
+    var portOpen = false
+    var height: CGFloat = 168
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var failed: Set<URL> = []
     @State private var pulse = false
 
-    var body: some View {
-        GeometryReader { geo in
-            let h = min(geo.size.height, geo.size.width * 2.1)
-            let w = h * 0.45
-            let doors = snapshot?.doorsOpen ?? DoorState()
-            ZStack {
-                // Light pool under the car, like a lit showroom floor.
-                Ellipse()
-                    .fill(RadialGradient(colors: [TL.Palette.lightbar.opacity(0.18), .clear], center: .center, startRadius: 0, endRadius: w))
-                    .frame(width: w * 2.2, height: h * 1.05)
-                // Wheels
-                ForEach(WheelPosition.allCases, id: \.self) { pos in
-                    Rectangle()
-                        .fill(TL.Palette.steelDeep)
-                        .frame(width: w * 0.14, height: h * 0.15)
-                        .offset(x: pos.isLeft ? -w * 0.48 : w * 0.48, y: pos.isFront ? -h * 0.29 : h * 0.29)
-                    pressureLabel(pos)
-                        .offset(x: pos.isLeft ? -w * 0.95 : w * 0.95, y: pos.isFront ? -h * 0.29 : h * 0.29)
+    private enum Pick: Equatable {
+        case builder(VehicleImage.BuilderImage)
+        case photo(VehiclePhoto, URL)
+        case drawn
+    }
+
+    /// The first image that hasn't failed. Photos live on the TeslaLink site, so they need its
+    /// address (a build without server settings skips them).
+    private var pick: Pick {
+        for choice in VehicleImage.choices(for: config, vin: vin) {
+            switch choice {
+            case .builder(let b):
+                if !failed.contains(b.url) { return .builder(b) }
+            case .photo(let p):
+                if let origin = model.config?.origin {
+                    let url = p.url(origin: origin)
+                    if !failed.contains(url) { return .photo(p, url) }
                 }
-
-                // Body
-                CarBodyShape()
-                    .fill(LinearGradient(colors: [paint.opacity(0.95), paint.opacity(0.75), paint.opacity(0.95)],
-                                         startPoint: .leading, endPoint: .trailing))
-                    .overlay(CarBodyShape().stroke(TL.Palette.lightbar.opacity(0.5), lineWidth: 1))
-                    .frame(width: w, height: h)
-                    .shadow(color: .black.opacity(0.4), radius: 20, y: 14)
-
-                // Glass roof
-                ChamferedRectangle(cut: w * 0.12)
-                    .fill(LinearGradient(colors: [.black.opacity(0.8), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: w * 0.72, height: h * 0.48)
-                    .offset(y: h * 0.02)
-
-                // Frunk / trunk
-                trunk(open: doors.frontTrunk, front: true, w: w, h: h)
-                trunk(open: doors.rearTrunk, front: false, w: w, h: h)
-
-                // Doors
-                door(open: doors.driverFront, left: true, front: true, w: w, h: h)
-                door(open: doors.passengerFront, left: false, front: true, w: w, h: h)
-                door(open: doors.driverRear, left: true, front: false, w: w, h: h)
-                door(open: doors.passengerRear, left: false, front: false, w: w, h: h)
-
-                // Charge port (rear left)
-                chargePort(w: w, h: h)
-
-                // Center status
-                VStack(spacing: 6) {
-                    if let locked = snapshot?.locked {
-                        Image(systemName: locked ? "lock.fill" : "lock.open.fill")
-                            .foregroundStyle(locked ? Color.white : TL.Palette.amber)
-                    }
-                    if snapshot?.sentryMode == true {
-                        Image(systemName: "eye.circle.fill").foregroundStyle(TL.Palette.taillight)
-                            .opacity(pulse ? 1 : 0.4)
-                    }
-                    if let t = snapshot?.insideTempC {
-                        Text(Fmt(units).temperature(t)).font(TL.Typeface.dataSmall).foregroundStyle(.white)
-                    }
-                }
-                .font(.title3)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .rotationEffect(.degrees(geo.size.width > geo.size.height * 1.2 ? -90 : 0))
         }
-        .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever()) { pulse = true } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary)
+        return .drawn
     }
 
-    enum WheelPosition: CaseIterable { case fl, fr, rl, rr
-        var isLeft: Bool { self == .fl || self == .rl }
-        var isFront: Bool { self == .fl || self == .fr }
-    }
-
-    @ViewBuilder private func pressureLabel(_ pos: WheelPosition) -> some View {
-        let t = snapshot?.tirePressureBar
-        let v: Double? = switch pos { case .fl: t?.frontLeft; case .fr: t?.frontRight; case .rl: t?.rearLeft; case .rr: t?.rearRight }
-        if let v {
-            Text(Fmt(units).pressure(v))
-                .font(TL.Typeface.dataSmall)
-                .foregroundStyle(v < 2.5 ? TL.Palette.amber : TL.Palette.inkMuted)
+    var body: some View {
+        let glow = charging ? TL.Palette.charge : portOpen ? TL.Palette.ion : TL.Palette.lightbar
+        ZStack(alignment: .bottom) {
+            Ellipse()
+                .fill(RadialGradient(colors: [glow.opacity(charging ? 0.34 : 0.2), .clear], center: .center, startRadius: 0, endRadius: 170))
+                .frame(height: 54)
+                .padding(.horizontal, 20)
+                .opacity(charging && pulse ? 0.5 : 1)
+                .accessibilityHidden(true)
+            image
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, 12)
         }
-    }
-
-    private func door(open: Bool, left: Bool, front: Bool, w: CGFloat, h: CGFloat) -> some View {
-        Rectangle()
-            .fill(open ? TL.Palette.taillight : Color.clear)
-            .frame(width: w * 0.06, height: h * 0.17)
-            .rotationEffect(.degrees(open ? (left ? -28 : 28) : 0), anchor: .top)
-            .offset(x: (left ? -1 : 1) * w * (open ? 0.6 : 0.5), y: front ? -h * 0.06 : h * 0.13)
-            .animation(.spring(duration: 0.4), value: open)
-    }
-
-    private func trunk(open: Bool, front: Bool, w: CGFloat, h: CGFloat) -> some View {
-        ChamferedRectangle(cut: w * 0.08)
-            .fill(open ? TL.Palette.taillight.opacity(0.9) : Color.white.opacity(0.08))
-            .frame(width: w * 0.66, height: h * 0.14)
-            .offset(y: (front ? -1 : 1) * h * (open ? 0.42 : 0.37))
-            .animation(.spring(duration: 0.4), value: open)
-    }
-
-    @ViewBuilder private func chargePort(w: CGFloat, h: CGFloat) -> some View {
-        let charging = snapshot?.chargingState?.isActive == true
-        let open = snapshot?.chargePortDoorOpen == true || charging
-        if open {
-            Circle()
-                .fill(charging ? TL.Palette.charge : TL.Palette.lightbar)
-                .frame(width: w * 0.09, height: w * 0.09)
-                .shadow(color: charging ? TL.Palette.charge : .clear, radius: pulse ? 12 : 3)
-                .offset(x: -w * 0.5, y: h * 0.39)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .onChange(of: charging, initial: true) { _, on in
+            guard !reduceMotion else { return }
+            if on {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
+            } else {
+                withAnimation(.easeOut(duration: 0.3)) { pulse = false }
+            }
         }
     }
 
-    private var accessibilitySummary: String {
-        guard let s = snapshot else { return "Car illustration" }
-        var parts: [String] = []
-        if let l = s.locked { parts.append(l ? "Locked" : "Unlocked") }
-        if s.doorsOpen.anyDoorOpen { parts.append("a door is open") }
-        if s.doorsOpen.frontTrunk { parts.append("frunk open") }
-        if s.doorsOpen.rearTrunk { parts.append("trunk open") }
-        if s.chargingState?.isActive == true { parts.append("charging") }
-        if s.sentryMode == true { parts.append("Sentry on") }
-        return parts.joined(separator: ", ")
+    @ViewBuilder private var image: some View {
+        switch pick {
+        case .builder(let b):
+            BuilderImageView(image: b) { failed.insert(b.url) }
+                .accessibilityLabel("\(name) in its paint")
+        case .photo(let p, let url):
+            AsyncImage(url: url, transaction: Transaction(animation: .easeInOut)) { phase in
+                switch phase {
+                case .success(let img): img.resizable().scaledToFit().transition(.opacity)
+                case .failure: Color.clear.task { failed.insert(url) }
+                default: ProgressView().tint(TL.Palette.steel)
+                }
+            }
+            .padding(.horizontal, TL.Space.s4)
+            .accessibilityLabel("\(name), \(p.label)")
+        case .drawn:
+            CarSideRender(paint: config?.exteriorColor, charging: charging, portOpen: portOpen)
+                .padding(.horizontal, TL.Space.s6)
+                .accessibilityLabel("\(name), side view")
+        }
     }
 }
 
-/// Top-down body outline, nose up.
-struct CarBodyShape: Shape {
-    func path(in r: CGRect) -> Path {
-        let w = r.width, h = r.height
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + w * 0.5, y: r.minY))
-        p.addCurve(to: CGPoint(x: r.maxX - w * 0.02, y: r.minY + h * 0.16),
-                   control1: CGPoint(x: r.maxX - w * 0.12, y: r.minY), control2: CGPoint(x: r.maxX - w * 0.02, y: r.minY + h * 0.05))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + h * 0.5))
-        p.addCurve(to: CGPoint(x: r.maxX - w * 0.06, y: r.maxY - h * 0.04),
-                   control1: CGPoint(x: r.maxX + w * 0.01, y: r.maxY - h * 0.2), control2: CGPoint(x: r.maxX - w * 0.02, y: r.maxY - h * 0.08))
-        p.addQuadCurve(to: CGPoint(x: r.minX + w * 0.06, y: r.maxY - h * 0.04), control: CGPoint(x: r.midX, y: r.maxY + h * 0.01))
-        p.addCurve(to: CGPoint(x: r.minX, y: r.minY + h * 0.5),
-                   control1: CGPoint(x: r.minX + w * 0.02, y: r.maxY - h * 0.08), control2: CGPoint(x: r.minX - w * 0.01, y: r.maxY - h * 0.2))
-        p.addLine(to: CGPoint(x: r.minX + w * 0.02, y: r.minY + h * 0.16))
-        p.addCurve(to: CGPoint(x: r.minX + w * 0.5, y: r.minY),
-                   control1: CGPoint(x: r.minX + w * 0.02, y: r.minY + h * 0.05), control2: CGPoint(x: r.minX + w * 0.12, y: r.minY))
-        p.closeSubpath()
-        return p
+/// Tesla's configurator render (720 × 405, transparent), cropped to the car: the frame takes the
+/// car's own proportions and the render is placed so only the car shows.
+private struct BuilderImageView: View {
+    let image: VehicleImage.BuilderImage
+    let onFailure: () -> Void
+
+    var body: some View {
+        AsyncImage(url: image.url, transaction: Transaction(animation: .easeInOut)) { phase in
+            switch phase {
+            case .success(let img):
+                GeometryReader { geo in
+                    let fullWidth = geo.size.width / image.crop.width
+                    let fullHeight = fullWidth * VehicleImage.BuilderImage.renderHeight / VehicleImage.BuilderImage.renderWidth
+                    img.resizable()
+                        .frame(width: fullWidth, height: fullHeight)
+                        .offset(x: -image.crop.x * fullWidth, y: -image.crop.y * fullHeight)
+                }
+                .aspectRatio(image.aspectRatio, contentMode: .fit)
+                .clipped()
+                .transition(.opacity)
+            case .failure:
+                Color.clear.task { onFailure() }
+            default:
+                ProgressView().tint(TL.Palette.steel)
+            }
+        }
+    }
+}
+
+/// The steel side view from the design (iPad and Car artboards): the body in the car's paint, a
+/// dark glasshouse, the light-bar tail lamp and a charge port light.
+struct CarSideRender: View {
+    let paint: String?
+    var charging = false
+    var portOpen = false
+
+    var body: some View {
+        let (top, bottom) = Self.paintStops(paint)
+        let port: Color? = charging ? TL.Palette.charge : portOpen ? TL.Palette.ion : nil
+        Canvas { ctx, size in
+            let s = min(size.width / 300, size.height / 110)
+            let ox = (size.width - 300 * s) / 2, oy = (size.height - 110 * s) / 2
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+            func poly(_ xy: [(CGFloat, CGFloat)]) -> Path {
+                var p = Path()
+                p.addLines(xy.map { pt($0.0, $0.1) })
+                p.closeSubpath()
+                return p
+            }
+            func circle(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: ox + (cx - r) * s, y: oy + (cy - r) * s, width: 2 * r * s, height: 2 * r * s))
+            }
+            let body = poly([(10, 78), (14, 60), (62, 51), (150, 21), (232, 29), (288, 47), (292, 78)])
+            ctx.fill(body, with: .linearGradient(Gradient(colors: [top, bottom]), startPoint: pt(0, 21), endPoint: pt(0, 78)))
+            // Glass and tyres stay dark in both themes; only the body takes the paint.
+            ctx.fill(poly([(92, 51), (150, 30), (222, 35), (252, 51)]), with: .color(Color(red: 0.07, green: 0.08, blue: 0.09)))
+            var sill = Path()
+            sill.move(to: pt(10, 66))
+            sill.addLine(to: pt(292, 66))
+            ctx.stroke(sill, with: .color(Color(red: 0.36, green: 0.39, blue: 0.42)), lineWidth: max(1, s))
+            ctx.fill(Path(CGRect(x: ox + 258 * s, y: oy + 48 * s, width: 32 * s, height: 2.5 * s)), with: .color(TL.Palette.lightbar))
+            for cx in [72.0, 232.0] {
+                ctx.fill(circle(cx, 80, 19), with: .color(Color(red: 0.10, green: 0.12, blue: 0.13)))
+                ctx.stroke(circle(cx, 80, 19), with: .color(Color(red: 0.23, green: 0.25, blue: 0.28)), lineWidth: 3 * s)
+                ctx.fill(circle(cx, 80, 7), with: .color(Color(red: 0.23, green: 0.25, blue: 0.28)))
+            }
+            if let port {
+                ctx.fill(circle(14, 64, 8), with: .color(port.opacity(0.25)))
+                ctx.fill(circle(14, 64, 3.5), with: .color(port))
+            }
+        }
+        .aspectRatio(300 / 110, contentMode: .fit)
+    }
+
+    /// Approximate paint colours, top and bottom of the body (as the website's `paintColor`).
+    static func paintStops(_ name: String?) -> (Color, Color) {
+        func hex(_ v: UInt32) -> Color { Color(UIColor(hex: v)) }
+        return switch name?.lowercased().replacingOccurrences(of: " ", with: "") {
+        case "solidblack", "obsidianblack", "diamondblack": (hex(0x2A2D31), hex(0x0D0F11))
+        case "pearlwhite": (hex(0xF2F4F5), hex(0xB9BFC4))
+        case "deepblue", "deepbluemetallic": (hex(0x3A5A92), hex(0x14244A))
+        case "midnightsilver", "stealthgrey": (hex(0x5A6068), hex(0x2B2F34))
+        case "redmulticoat", "ultrared": (hex(0xC2262F), hex(0x5E0C10))
+        case "midnightcherryred": (hex(0x6B1424), hex(0x2C050C))
+        case "quicksilver", "silvermetallic": (hex(0xD4D8DB), hex(0x878D92))
+        case "marineblue": (hex(0x2D5E93), hex(0x122A48))
+        default: (hex(0xD4DADE), hex(0x7F8890))   // brushed steel
+        }
     }
 }

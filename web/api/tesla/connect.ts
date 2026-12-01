@@ -9,7 +9,7 @@ export async function POST(req: Request): Promise<Response> {
   return guarded(async () => {
     const user = await userFrom(req);
     if (!user) return json({ error: "Sign in first." }, 401);
-    if (!isOwner(user)) return json({ error: "This TeslaLink site logs only its owner's cars. Ask the owner to add your email to OWNER_EMAILS." }, 403);
+    if (!isOwner(user)) return json({ error: "This FZERO site logs only its owner's cars. Ask the owner to add your email to OWNER_EMAILS." }, 403);
     const body = (await req.json().catch(() => ({}))) as { region?: string; reconnectAccountId?: string; control?: boolean };
     const region = body.region as FleetRegion;
     if (region !== "na" && region !== "eu" && region !== "cn") return json({ error: "Choose a Tesla region." }, 400);

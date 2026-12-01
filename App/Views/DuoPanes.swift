@@ -112,25 +112,30 @@ struct CompanionPane: View {
     @Environment(\.paneSelection) private var pane
 
     var body: some View {
+        // A pick from another car (made before a switch) is never shown.
+        let vin = model.selectedVehicle?.vin
         Group {
             switch tab {
             case .car:
-                if let vin = model.selectedVehicle?.vin, model.status(for: vin).state == .charging {
+                if let vin, model.status(for: vin).state == .charging {
+                    // Keyed by car: another car's session never carries over.
                     NavigationStack { LiveChargeView(vin: vin, backTitle: nil) }
+                        .id(vin)
                 } else {
                     NavigationStack { CarCompanion(tab: $tab) }
                 }
             case .drives:
-                if let drive = pane?.drive {
+                if let drive = pane?.drive, drive.vin == vin {
                     NavigationStack { DriveDetailView(drive: drive, backTitle: nil) }
                         .id(drive.id)
                 } else {
                     PanePlaceholder(symbol: AppSection.drives.symbol, text: "Pick a drive to see its route and charts.")
                 }
             case .charging:
-                if pane?.liveCharge == true, let vin = model.selectedVehicle?.vin {
+                if pane?.liveCharge == true, let vin {
                     NavigationStack { LiveChargeView(vin: vin, backTitle: nil) }
-                } else if let charge = pane?.charge {
+                        .id(vin)
+                } else if let charge = pane?.charge, charge.vin == vin {
                     NavigationStack { ChargeDetailView(charge: charge, backTitle: nil) }
                         .id(charge.id)
                 } else {
@@ -144,72 +149,56 @@ struct CompanionPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(TL.Palette.ground.ignoresSafeArea())
+        // Another car picked: start the pane afresh (the period stays). The lists on the left
+        // pick the new car's newest once they load it.
+        .onChange(of: vin) {
+            pane?.drive = nil
+            pane?.charge = nil
+            pane?.liveCharge = false
+        }
     }
 }
 
-/// Car's companion while the car isn't charging: the week in numbers, the latest drives and
-/// where the car is (iPad artboard's lower half).
+/// Car's companion while the car isn't charging: where the car is (with the drive in progress),
+/// recent drives and the week in numbers (iPad artboard's lower half).
 struct CarCompanion: View {
     @Binding var tab: AppSection
     @Environment(AppModel.self) private var model
     @Environment(\.paneSelection) private var pane
-    @State private var drives: [Drive] = []
-    @State private var charges: [ChargeSession] = []
-    @State private var fences: [RecordID: String] = [:]
+    @State private var data = CarData()
 
     var body: some View {
-        let f = Fmt(model.settings.units)
-        let vehicle = model.selectedVehicle
-        let snapshot = vehicle.flatMap { model.status(for: $0.vin).snapshot }
-        let weekStart = Date().addingTimeInterval(-7 * 86_400)
-        let week = PeriodStats(drives: drives.filter { !$0.isOpen && $0.startDate >= weekStart },
-                               charges: charges.filter { !$0.isOpen && $0.startDate >= weekStart })
-        let health = DegradationEstimator.healthPercent(DegradationEstimator.series(charges: charges, efficiencyKwhPerKm: vehicle?.efficiencyKwhPerKm))
-
         ScrollView {
             VStack(spacing: TL.Space.s4) {
-                ScreenHeader(label: "Last 7 days", title: "This week")
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: TL.Space.s3), GridItem(.flexible(), spacing: TL.Space.s3)], spacing: TL.Space.s3) {
-                    StatTile(title: "Distance", value: f.distance(week.distanceKm, digits: 0))
-                    StatTile(title: "Efficiency", value: f.efficiency(whPerKm: week.efficiencyWhPerKm), tone: TL.Palette.charge)
-                    StatTile(title: "Charged", value: f.energy(week.energyAddedKwh))
-                    StatTile(title: "Battery health", value: health.map { "\($0.formatted(.number.precision(.fractionLength(1))))%" } ?? "–")
-                }
-                if !drives.isEmpty {
-                    Card(title: "Recent drives", lightbar: false, aside: AnyView(
-                        Button("See all") { tab = .drives }
-                            .font(TL.Typeface.sans(14, .semibold))
-                            .foregroundStyle(TL.Palette.ion)
-                            .buttonStyle(.plain))) {
-                        RowGroup {
-                            ForEach(drives.prefix(3)) { d in
-                                Button {
-                                    pane?.drive = d
-                                    tab = .drives
-                                } label: {
-                                    DriveRow(drive: d, fences: fences, f: f).tlRow()
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                if let snapshot, snapshot.latitude != nil {
-                    CarLocationCard(name: vehicle?.displayName, snapshot: snapshot, height: 180)
+                if let vehicle = model.selectedVehicle {
+                    let status = model.status(for: vehicle.vin)
+                    let d = data.matching(vehicle.vin)
+                    CarMapPanel(vehicle: vehicle, status: status, data: d, height: 220, onOpenDrive: open)
+                    CarWeekPanels(vehicle: vehicle, status: status, data: d, onOpenDrive: open, onSeeAll: { tab = .drives })
+                } else {
+                    PanePlaceholder(symbol: AppSection.car.symbol, text: "Your car's place, drives and week show here.")
                 }
             }
             .padding(.horizontal, TL.Space.s4)
+            .padding(.top, TL.Space.s4)
             .padding(.bottom, TL.Space.s6)
         }
         .tlScreen()
-        .task(id: model.dataVersion) { await load() }
+        .task(id: loadKey) {
+            guard let key = loadKey else { return }
+            let fresh = await CarData.load(model.source, vin: key.vin, status: model.status(for: key.vin))
+            if !Task.isCancelled { data = fresh }
+        }
     }
 
-    private func load() async {
-        guard let vin = model.selectedVehicle?.vin else { return }
-        drives = (try? await model.store.drives(vin: vin, limit: 60)) ?? []
-        charges = (try? await model.store.charges(vin: vin)) ?? []
-        fences = Dictionary(uniqueKeysWithValues: ((try? await model.store.geofences()) ?? []).compactMap { g in g.id.map { ($0, g.name) } })
+    private var loadKey: CarData.Key? {
+        model.selectedVehicle.map { CarData.Key(vin: $0.vin, version: model.dataVersion) }
+    }
+
+    /// A drive opens in the Drives section, whose right pane shows it.
+    private func open(_ drive: Drive) {
+        pane?.drive = drive
+        tab = .drives
     }
 }
 

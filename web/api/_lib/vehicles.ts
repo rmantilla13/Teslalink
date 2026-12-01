@@ -35,7 +35,7 @@ export function accountProblem(code: string | undefined, region: string): string
   switch (code) {
     case "token_expired": return "Tesla needs you to sign in again. Reconnect this account.";
     case "wrong_region": return "This account lives in another Tesla region. Disconnect it and connect again in the right region.";
-    case "not_registered_in_region": return `TeslaLink isn't registered with Tesla in ${region} yet. Register it under Settings › Server setup.`;
+    case "not_registered_in_region": return `FZERO isn't registered with Tesla in ${region} yet. Register it under Settings › Server setup.`;
     default: return null;
   }
 }

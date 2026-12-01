@@ -15,6 +15,6 @@ let package = Package(
             dependencies: [.target(name: "CSQLite", condition: .when(platforms: [.linux]))],
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),
-        .testTarget(name: "TeslaLinkCoreTests", dependencies: ["TeslaLinkCore"]),
+        .testTarget(name: "TeslaLinkCoreTests", dependencies: ["TeslaLinkCore"], resources: [.copy("Fixtures")]),
     ]
 )

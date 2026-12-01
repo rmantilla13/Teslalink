@@ -201,7 +201,7 @@ function RefreshButton({ vin }: { vin: string }) {
     <>
       {note && <span className="caption" role="status">{note}</span>}
       <Button variant="secondary" className="tl-btn--sm" icon="refresh" onClick={() => void refresh()} disabled={busy}
-        title="Read the car now. A sleeping car isn't woken: TeslaLink only checks it's still asleep.">
+        title="Read the car now. A sleeping car isn't woken: FZERO only checks it's still asleep.">
         {busy ? "Reading…" : "Refresh"}
       </Button>
     </>

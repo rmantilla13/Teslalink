@@ -131,7 +131,7 @@ export function checkSessionInfo(reply: um.RoutableMessage, ctx: { app: AppKey; 
     return fail("the session info couldn't be read");
   }
   // Go's GetError reads the status before anything checks the tag: "not paired" isn't a secret.
-  if (info.status === sig.Session_Info_Status.SESSION_INFO_STATUS_KEY_NOT_ON_WHITELIST) return fail("TeslaLink's key isn't on the car's key list", true);
+  if (info.status === sig.Session_Info_Status.SESSION_INFO_STATUS_KEY_NOT_ON_WHITELIST) return fail("FZERO's key isn't on the car's key list", true);
   if (info.status !== sig.Session_Info_Status.SESSION_INFO_STATUS_OK) return fail(`the session info has an unknown status (${info.status})`);
   const sigType = reply.subSigData.case === "signatureData" ? reply.subSigData.value.sigType : undefined;
   if (sigType?.case !== "sessionInfoTag") return fail("the session info isn't tagged"); // Go ignores untagged session info

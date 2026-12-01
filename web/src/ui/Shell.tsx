@@ -5,7 +5,8 @@ import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { setPrefs, usePrefs } from "../data/prefs";
 import { useLoad, type CarState } from "../data/source";
-import { Glyph, LogoMark, type NavGlyph } from "./Glyph";
+import { Wordmark } from "./Brand";
+import { Glyph, type NavGlyph } from "./Glyph";
 
 const SECTIONS: { to: string; label: string; glyph: NavGlyph; end?: boolean }[] = [
   { to: "/", label: "Car", glyph: "car", end: true },
@@ -25,8 +26,8 @@ export function Shell() {
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]); // each screen opens at its top
   return (
     <div className="app">
-      <aside className="sidebar" aria-label="TeslaLink">
-        <NavLink to="/" className="brand" aria-label="TeslaLink home"><LogoMark /><span className="brand__name">TeslaLink</span></NavLink>
+      <aside className="sidebar" aria-label="FZERO">
+        <NavLink to="/" className="brand" aria-label="FZERO home"><Wordmark height={22} bar decorative /></NavLink>
         <nav className="nav" aria-label="Sections">
           {SECTIONS.map((s) => (
             <NavLink key={s.to} to={s.to} end={s.end} className={({ isActive }) => `nav__link tl-cut${isActive ? " active" : ""}`}>

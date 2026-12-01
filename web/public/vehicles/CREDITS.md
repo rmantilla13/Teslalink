@@ -2,12 +2,12 @@
 
 The car photos in this folder come from Wikimedia Commons. For each one, the background was
 removed locally with macOS Vision, the car was turned to face left where needed, and the result
-was scaled to 1000 px wide and saved as WebP. TeslaLink shows them in the Car screen and lists
+was scaled to 1000 px wide and saved as WebP. FZERO shows them in the Car screen and lists
 these credits in Settings › Photo credits (`src/ui/vehiclePhotos.ts` is the source; a test keeps
 this file in step with it).
 
 Tesla, Model S, Model 3, Model X, Model Y and Cybertruck are trademarks of Tesla, Inc. The photos
-show the cars as they are; TeslaLink isn't affiliated with or endorsed by Tesla.
+show the cars as they are; FZERO isn't affiliated with or endorsed by Tesla.
 
 | File | Shows | Original | Author | Licence | Changes |
 |---|---|---|---|---|---|
@@ -25,6 +25,6 @@ show the cars as they are; TeslaLink isn't affiliated with or endorsed by Tesla.
 (<https://commons.wikimedia.org/wiki/File:Tesla_Model_X_Plaid_Shadow_Grey_01.jpg>), used under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Changes: background removed,
 mirrored to face left, scaled to 1000 px wide, saved as WebP. The adaptation is licensed under
-CC BY-SA 4.0 as well. The share-alike terms cover this image file only, not TeslaLink's code.
+CC BY-SA 4.0 as well. The share-alike terms cover this image file only, not FZERO's code.
 
 The CC0 photos need no attribution; they're credited anyway.

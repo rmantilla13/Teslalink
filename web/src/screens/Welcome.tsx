@@ -1,11 +1,12 @@
-// The first screen, signed out: what TeslaLink does, and signing in. A graphite showroom after
+// The first screen, signed out: what FZERO does, and signing in. A graphite showroom after
 // hours: one strip of light on the floor line (the logo's light bar at room scale), the sign-in
 // card lit from above, "logged." in liquid metal. No car.
 
 import { useEffect, useRef, useState } from "react";
 import { liveAvailable } from "../data/liveSource";
 import { Notice } from "../ui/components";
-import { Glyph, LogoMark } from "../ui/Glyph";
+import { Wordmark } from "../ui/Brand";
+import { Glyph } from "../ui/Glyph";
 import { MetalWord } from "../ui/MetalWord";
 import { useMediaQuery, useResolvedTheme } from "../ui/media";
 import { SetPasswordForm, SignInForm } from "./SignIn";
@@ -51,8 +52,7 @@ export function Welcome({ linkError, setPassword }: {
   return (
     <div className="welcome">
       <header className="wl-head">
-        <span className="wl-mark"><LogoMark width={44} /></span>
-        <span className="wl-wordmark">TeslaLink</span>
+        <Wordmark height={24} bar />
       </header>
 
       <main className="wl-stage">
@@ -63,7 +63,7 @@ export function Welcome({ linkError, setPassword }: {
             <span ref={leadRef} className="wl-h1__lead" aria-hidden="true">Every drive and charge,</span>
             <MetalWord text="logged." font={phone ? FONT_PHONE : FONT_WIDE} enabled={metal} reflectOn={leadRef} />
           </h1>
-          <p className="wl-lede">TeslaLink's server reads your car around the clock and keeps the history for you.</p>
+          <p className="wl-lede">FZERO's server reads your car around the clock and keeps the history for you.</p>
         </div>
 
         <div className="wl-card-wrap">
@@ -79,10 +79,10 @@ export function Welcome({ linkError, setPassword }: {
               {setPassword ? <SetPasswordForm onDone={setPassword.onDone} submitLabel="Save and continue" />
                 : liveAvailable ? <SignInForm initialError={linkError} invite={entered && !inviteDone} onSent={replay} /> : (
                 <Notice tone="amber">
-                  This copy of TeslaLink isn't connected to its Supabase project. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then build it again.
+                  This copy of FZERO isn't connected to its Supabase project. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then build it again.
                 </Notice>
               )}
-              <p className="wl-card__foot"><Glyph name="lock" size={14} /><span>TeslaLink lets your car sleep and never wakes it on its own. Car controls are for the owner only, and it never starts the car.</span></p>
+              <p className="wl-card__foot"><Glyph name="lock" size={14} /><span>FZERO lets your car sleep and never wakes it on its own. Car controls are for the owner only, and it never starts the car.</span></p>
             </div>
           </section>
         </div>
@@ -95,7 +95,7 @@ export function Welcome({ linkError, setPassword }: {
       </div>
 
       <footer className="wl-floor">
-        <ul className="wl-placard" aria-label="What TeslaLink logs">
+        <ul className="wl-placard" aria-label="What FZERO logs">
           <li><span className="tl-label">Drives</span><span className="wl-placard__value">Routes and efficiency</span></li>
           <li><span className="tl-label">Charging</span><span className="wl-placard__value">Curves and cost</span></li>
           <li><span className="tl-label">Battery</span><span className="wl-placard__value">Health and drain while parked</span></li>

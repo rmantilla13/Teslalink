@@ -1,34 +1,66 @@
 import Foundation
-import TeslaLinkCore
+import SwiftUI
 
 enum UnitSystem: String, Codable, CaseIterable, Identifiable {
     case metric, imperial
     var id: String { rawValue }
     var label: String { self == .metric ? "Metric (km, °C)" : "Imperial (mi, °F)" }
+
+    /// The phone's own choice: miles in the US, the UK, Liberia and Myanmar, like the website.
+    static var phoneDefault: UnitSystem {
+        switch Locale.current.measurementSystem {
+        case .us, .uk: .imperial
+        default: .metric
+        }
+    }
 }
 
+/// Night, Daylight or whatever the phone uses (the website's three themes).
+enum ThemePreference: String, Codable, CaseIterable, Identifiable {
+    case system, night, daylight
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: "Same as the phone"
+        case .night: "Night"
+        case .daylight: "Daylight"
+        }
+    }
+
+    /// For `.preferredColorScheme`: nil follows the phone.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .night: .dark
+        case .daylight: .light
+        }
+    }
+}
+
+/// What this phone remembers between launches. Display choices only: what the server logs, and
+/// how, is set on the website.
 struct AppSettings: Codable, Equatable {
-    /// Where new Tesla accounts sign in (each linked account keeps its own). Starts from the
-    /// phone's country.
-    var region: FleetRegion = AppSettings.phoneRegion
-    var units: UnitSystem = Locale.current.measurementSystem == .us ? .imperial : .metric
-    var logger = LoggerSettings()
-    /// Phone GPS during drives: far denser tracks, real elevation.
-    var usePhoneGPS = true
-    var notifyChargeComplete = true
-    var notifyDriveLogged = false
+    var units: UnitSystem = .phoneDefault
+    var theme: ThemePreference = .system
+    /// The car on screen. nil picks the first one.
     var selectedVIN: String?
-    /// Simulated car and generated history, kept in a separate database. Optional so settings
-    /// saved by older builds still decode.
+    /// The simulated car and its generated history, kept on the phone and never sent anywhere.
     var demoMode: Bool?
 
-    // The developer app from setup, overriding the values compiled in from Config/*.xcconfig.
-    var clientIDOverride: String = ""
-    /// Only read to move a secret saved by an older build into the Keychain (see AppModel).
-    var clientSecretOverride: String = ""
-    var redirectURIOverride: String = ""
-
     static let key = "app.settings.v1"
+
+    init() {}
+
+    /// Every field is optional on the way in: settings saved by earlier builds (which also held
+    /// Tesla and logging options) keep their units and car instead of starting over.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        units = (try? c.decodeIfPresent(UnitSystem.self, forKey: .units)) ?? .phoneDefault
+        theme = (try? c.decodeIfPresent(ThemePreference.self, forKey: .theme)) ?? .system
+        selectedVIN = try? c.decodeIfPresent(String.self, forKey: .selectedVIN)
+        demoMode = try? c.decodeIfPresent(Bool.self, forKey: .demoMode)
+    }
 
     static func load() -> AppSettings {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -43,12 +75,5 @@ struct AppSettings: Codable, Equatable {
         var stored = self
         if DebugLaunch.demo { stored.demoMode = Self.storedDemoMode }
         if let data = try? JSONEncoder().encode(stored) { UserDefaults.standard.set(data, forKey: Self.key) }
-    }
-
-    /// The Tesla region a phone set to this country most likely uses.
-    static var phoneRegion: FleetRegion {
-        let region = Locale.current.region
-        return .suggested(country: region?.identifier, continent: region?.continent?.identifier,
-                          subregion: region?.containingRegion?.identifier)
     }
 }

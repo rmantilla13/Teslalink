@@ -30,7 +30,7 @@ describe("reverse geocoding", () => {
     }) as typeof fetch);
     expect(await g.reverse(28.123456789, -82.987654321)).toBe("Main St, Tampa");
     expect(new URL(url).searchParams.get("lat")).toBe("28.12346");
-    expect(agent).toMatch(/^TeslaLink\//);
+    expect(agent).toMatch(/^FZERO\//);
     expect(await new Geocoder((async () => new Response("busy", { status: 429 })) as typeof fetch).reverse(1, 2)).toBeNull();
   });
 });

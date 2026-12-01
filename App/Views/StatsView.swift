@@ -14,6 +14,12 @@ struct StatsView: View {
     @State private var charges: [ChargeSession] = []
     @State private var states: [StateRecord] = []
     @State private var vehicle: Vehicle?
+    @State private var loadedVIN: String?
+
+    private struct Key: Equatable {
+        var vin: String
+        var version: Int
+    }
 
     enum Period: String, CaseIterable, Identifiable {
         case week = "7 days", month = "30 days", year = "Year", all = "All"
@@ -42,8 +48,13 @@ struct StatsView: View {
 
     var body: some View {
         let f = Fmt(model.settings.units)
+        let sameCar = loadedVIN == model.selectedVehicle?.vin
+        let drives = sameCar ? self.drives : []
+        let charges = sameCar ? self.charges : []
+        let states = sameCar ? self.states : []
         let inPeriod = drives.filter { $0.startDate >= period.start && !$0.isOpen }
         let chargesInPeriod = charges.filter { $0.startDate >= period.start && !$0.isOpen }
+        let priced = chargesInPeriod.contains { $0.cost != nil }
         let stats = PeriodStats(drives: inPeriod, charges: chargesInPeriod)
         let eff = vehicle?.efficiencyKwhPerKm
         let health = DegradationEstimator.series(charges: charges, efficiencyKwhPerKm: eff)
@@ -55,7 +66,7 @@ struct StatsView: View {
                 if shown == .details {
                     ScreenHeader(label: "Insights · \(period.rawValue)", title: "Battery & parking")
                 } else {
-                    ScreenHeader(title: "Insights")
+                    ScreenHeader(label: model.selectedVehicle?.displayName, title: "Insights")
                     TLSegmented(options: Period.allCases, selection: periodSelection, fill: true) { $0.rawValue }
                 }
 
@@ -66,16 +77,16 @@ struct StatsView: View {
                         StatTile(title: "Time driving", value: f.duration(minutes: stats.drivingHours * 60))
                         StatTile(title: "Efficiency", value: f.efficiency(whPerKm: stats.efficiencyWhPerKm), tone: TL.Palette.charge)
                         StatTile(title: "Energy charged", value: f.energy(stats.energyAddedKwh))
-                        StatTile(title: "Charging cost", value: f.money(stats.chargeCost))
+                        NoteTile(title: "Charging cost", value: priced ? f.money(stats.chargeCost) : "–",
+                                 note: priced ? nil : "Set prices on your places")
                         StatTile(title: "Cost per \(f.distanceUnit)", value: stats.costPerKm.map { f.money(model.settings.units == .metric ? $0 : $0 * Units.kmPerMile) } ?? "–")
                         StatTile(title: "Fast charging", value: stats.dcFastShare.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
                     }
 
                     let byDay = period == .week || period == .month
                     let unit: Calendar.Component = byDay ? .day : .month
-                    let buckets = Dictionary(grouping: inPeriod) { Calendar.current.dateInterval(of: unit, for: $0.startDate)?.start ?? $0.startDate }
-                        .map { (date: $0.key, km: f.km($0.value.compactMap(\.distanceKm).reduce(0, +))) }
-                        .sorted { $0.date < $1.date }
+                    let buckets = Self.distanceBuckets(inPeriod, unit: unit,
+                                                       from: period == .all ? (drives.map(\.startDate).min() ?? Date()) : period.start, f: f)
                     let current = Calendar.current.dateInterval(of: unit, for: Date())?.start
                     Card(title: "Distance by \(byDay ? "day" : "month")",
                          aside: AnyView(ChartUnit(text: buckets.isEmpty ? f.distanceUnit : "avg \(Int((buckets.map(\.km).reduce(0, +) / Double(buckets.count)).rounded())) \(f.distanceUnit)"))) {
@@ -94,8 +105,13 @@ struct StatsView: View {
                         .frame(height: 160)
                     }
 
-                    let effPoints = inPeriod.filter { $0.efficiencyWhPerKm != nil && $0.outsideTempAvgC != nil && ($0.distanceKm ?? 0) > 3 }
-                    if effPoints.count >= 3 {
+                    let effPoints = inPeriod.filter { $0.efficiencyWhPerKm != nil && $0.outsideTempAvgC != nil && ($0.distanceKm ?? 0) >= 1 }
+                    if effPoints.count < 3 {
+                        Card(title: "Efficiency vs temperature", lightbar: false) {
+                            EmptyNote(symbol: "thermometer.medium", title: "Not enough drives yet",
+                                      text: "This fills in once a few drives with temperature readings are logged.")
+                        }
+                    } else {
                         let xy = effPoints.map { (x: f.celsius($0.outsideTempAvgC!), y: f.whPerKm($0.efficiencyWhPerKm!)) }
                         let trend = Self.quadraticTrend(xy)
                         Card(title: "Efficiency vs temperature", lightbar: false,
@@ -124,7 +140,7 @@ struct StatsView: View {
                             .chartXScale(domain: .automatic(includesZero: false))
                             .chartYScale(domain: .automatic(includesZero: false))
                             .frame(height: 190)
-                            ChartNote(text: "Bigger dots are longer drives. Cold weather and short trips cost the most.")
+                            ChartNote(text: "Bigger dots are longer drives." + coldNote(effPoints, f: f))
                         }
                     }
 
@@ -149,7 +165,8 @@ struct StatsView: View {
                                 ChartNote(text: "Estimated usable capacity: \(f.energy(cap))")
                             }
                         } else {
-                            ChartNote(text: "Needs a few charges that end above 50% to project range at 100%.")
+                            EmptyNote(symbol: "battery.75percent", title: "Needs a few charges",
+                                      text: "Battery health is estimated from how much range each charge adds.")
                         }
                         if let eff {
                             ChartNote(text: "Derived consumption: \(f.efficiency(whPerKm: eff * 1000)) of rated range")
@@ -159,7 +176,7 @@ struct StatsView: View {
                     Card(title: "Parked drain", lightbar: false,
                          aside: AnyView(ChartLegend(items: [("Slept", TL.Palette.sleep), ("Kept awake", TL.Palette.amber)]))) {
                         if drain.isEmpty {
-                            ChartNote(text: "Shows how much range you lose while parked, once a few parking periods are logged.")
+                            EmptyNote(symbol: "moon.zzz", title: "No long stops yet", text: "Parked drain needs stops of a few hours between drives.")
                         } else {
                             let perDay = drain.map(\.rangeLostPerDayKm).reduce(0, +) / Double(drain.count)
                             HStack(alignment: .firstTextBaseline, spacing: TL.Space.s1) {
@@ -175,7 +192,9 @@ struct StatsView: View {
                             }
                             .tlChartAxes(xLabels: false)
                             .frame(height: 130)
-                            ChartNote(text: "Amber stays kept the car awake (Sentry, climate, an app polling it).")
+                            ChartNote(text: drain.contains { ($0.asleepFraction ?? 1) < 0.5 }
+                                      ? "Amber stops kept the car awake, which loses more range than sleeping. Sentry and climate keep it awake."
+                                      : "Each bar is one stop of a few hours or more.")
                         }
                     }
                 }
@@ -188,7 +207,45 @@ struct StatsView: View {
         }
         .tlScreen()
         // Pauses while another tab is in front (PhoneRoot keeps this one alive).
-        .task(id: tabIsActive ? model.dataVersion : -1) { if tabIsActive { await load() } }
+        .task(id: loadKey) { if let key = loadKey { await load(key) } }
+    }
+
+    private var loadKey: Key? {
+        guard tabIsActive, let vin = model.selectedVehicle?.vin else { return nil }
+        return Key(vin: vin, version: model.dataVersion)
+    }
+
+    /// Distance per day (or month) across the whole period, empty days included.
+    static func distanceBuckets(_ drives: [Drive], unit: Calendar.Component, from: Date, f: Fmt) -> [(date: Date, km: Double)] {
+        let cal = Calendar.current
+        var totals: [Date: Double] = [:]
+        for d in drives {
+            let key = cal.dateInterval(of: unit, for: d.startDate)?.start ?? d.startDate
+            totals[key, default: 0] += d.distanceKm ?? 0
+        }
+        var out: [(date: Date, km: Double)] = []
+        var day = cal.dateInterval(of: unit, for: max(from, Date().addingTimeInterval(-366 * 86_400 * 10)))?.start ?? from
+        let now = Date()
+        while day <= now, out.count < 400 {
+            out.append((day, f.km(totals[day] ?? 0)))
+            guard let next = cal.date(byAdding: unit, value: 1, to: day) else { break }
+            day = next
+        }
+        return out
+    }
+
+    /// " Below 5°C you use about 18% more energy per km." when cold drives clearly cost more.
+    private func coldNote(_ drives: [Drive], f: Fmt) -> String {
+        func weighted(_ list: [Drive]) -> Double? {
+            let km = list.compactMap(\.distanceKm).reduce(0, +)
+            guard km > 0 else { return nil }
+            return list.reduce(0) { $0 + ($1.efficiencyWhPerKm ?? 0) * ($1.distanceKm ?? 0) } / km
+        }
+        guard let cold = weighted(drives.filter { ($0.outsideTempAvgC ?? 99) < 5 }),
+              let mild = weighted(drives.filter { ($0.outsideTempAvgC ?? -99) >= 15 }), mild > 0 else { return "" }
+        let penalty = cold / mild - 1
+        guard penalty > 0.05 else { return "" }
+        return " Below \(f.degrees(5)) you use about \(Int((penalty * 100).rounded()))% more energy per \(f.distanceUnit)."
     }
 
     /// Least-squares quadratic through the points, sampled across their x range: efficiency is
@@ -223,11 +280,18 @@ struct StatsView: View {
         }
     }
 
-    private func load() async {
-        guard let vin = model.selectedVehicle?.vin else { return }
-        vehicle = try? await model.store.vehicle(vin: vin)
-        drives = (try? await model.store.drives(vin: vin)) ?? []
-        charges = (try? await model.store.charges(vin: vin)) ?? []
-        states = (try? await model.store.states(vin: vin, from: Date().addingTimeInterval(-400 * 86_400))) ?? []
+    private func load(_ key: Key) async {
+        let source = model.source
+        let vin = key.vin
+        async let d = (try? await source.drives(vin: vin)) ?? []
+        async let c = (try? await source.charges(vin: vin)) ?? []
+        async let s = (try? await source.states(vin: vin, from: Date().addingTimeInterval(-400 * 86_400))) ?? []
+        let (freshDrives, freshCharges, freshStates) = await (d, c, s)
+        guard !Task.isCancelled else { return }
+        vehicle = model.vehicles.first { $0.vin == vin }
+        drives = freshDrives
+        charges = freshCharges
+        states = freshStates
+        loadedVIN = vin
     }
 }

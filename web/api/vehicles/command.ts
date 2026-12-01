@@ -66,7 +66,7 @@ export async function GET(req: Request): Promise<Response> {
     const key = keyProblem();
     const { count: sameCar } = await db.from("vehicles").select("id", { count: "exact", head: true }).eq("vin", vin);
     const problem = key
-      ?? ((sameCar ?? 0) > 1 ? "This car is linked more than once (by two people on this site), so TeslaLink won't send it commands." : null)
+      ?? ((sameCar ?? 0) > 1 ? "This car is linked more than once (by two people on this site), so FZERO won't send it commands." : null)
       ?? (account.status === "needs_reconnect" ? "This car's Tesla account needs signing in again: Settings › Tesla accounts." : null)
       ?? (!scopes.includes("vehicle_cmds") ? "This account hasn't granted control access yet: Settings › Tesla accounts › Grant control access." : null);
 
@@ -86,7 +86,7 @@ export async function GET(req: Request): Promise<Response> {
         const lost = r.outcome === "pending" && Date.now() - Date.parse(r.requested_at) > LOST_AFTER_MS;
         return {
           id: r.id, command: r.command, label: label(r.command), requestedAt: Date.parse(r.requested_at),
-          outcome: lost ? "maybe" : r.outcome, detail: lost ? "TeslaLink lost track of this one; check the car" : r.detail,
+          outcome: lost ? "maybe" : r.outcome, detail: lost ? "FZERO lost track of this one; check the car" : r.detail,
         };
       }),
     });
@@ -102,7 +102,7 @@ export async function POST(req: Request): Promise<Response> {
     const vin = typeof body.vin === "string" ? body.vin : null;
     const command = typeof body.command === "string" ? body.command : null;
     if (!vin || !command) return json({ error: "Which car, and which command?" }, 400);
-    if (command !== CHECK && !(isCommandName(command) && OFFERED_NAMES.has(command))) return json({ error: "TeslaLink doesn't send that command." }, 400);
+    if (command !== CHECK && !(isCommandName(command) && OFFERED_NAMES.has(command))) return json({ error: "FZERO doesn't send that command." }, 400);
 
     const db = adminClient();
     const found = await carAndAccount(db, user.id, vin);
@@ -125,7 +125,7 @@ export async function POST(req: Request): Promise<Response> {
     // Sessions and the command lock belong to one linked row; a second owner linking the same car
     // would have a second row, and their messages could step on each other's counters.
     const { count: sameCar } = await db.from("vehicles").select("id", { count: "exact", head: true }).eq("vin", vin);
-    if ((sameCar ?? 0) > 1) return refuse("This car is linked more than once (by two people on this site), so TeslaLink won't send it commands.", 409);
+    if ((sameCar ?? 0) > 1) return refuse("This car is linked more than once (by two people on this site), so FZERO won't send it commands.", 409);
 
     // What to send, checked before anything reaches Tesla.
     let built: { domain: 2 | 3; payload: Uint8Array; toggles: boolean } | null = null;
@@ -174,7 +174,7 @@ export async function POST(req: Request): Promise<Response> {
       }
     } catch (e) {
       console.error(`command ${vin.slice(-4)} ${command}:`, e instanceof Error ? e.message : e);
-      result = { outcome: "error", detail: "Something went wrong on TeslaLink's side before the car answered.", attempts: 0 };
+      result = { outcome: "error", detail: "Something went wrong on FZERO's side before the car answered.", attempts: 0 };
     } finally {
       // Counted while the lock still keeps the next command's count off the same usage row.
       if (requests > 0) await countCommandRequests(db, user.id, car.id, requests).catch((e) => console.error("command usage:", e instanceof Error ? e.message : e));
@@ -199,7 +199,7 @@ async function checkConnection(client: CommandClient, deadline: number): Promise
   if (!security.ok) return security.result;
   const infotainment = await client.handshake(3, deadline);
   if (!infotainment.ok) return infotainment.result;
-  return { outcome: "ok", detail: "the car knows TeslaLink's key", attempts: 2 };
+  return { outcome: "ok", detail: "the car knows FZERO's key", attempts: 2 };
 }
 
 /** The command lock, waiting a few seconds for a command that's finishing. */
@@ -226,7 +226,7 @@ async function carAndAccount(db: ReturnType<typeof adminClient>, userId: string,
 /** Why commands can't be signed yet, from the private key setting (never its value). */
 function keyProblem(): string | null {
   const pem = process.env.TESLA_PRIVATE_KEY?.trim();
-  if (!pem) return "The server doesn't have TeslaLink's private key yet (TESLA_PRIVATE_KEY in Vercel).";
+  if (!pem) return "The server doesn't have FZERO's private key yet (TESLA_PRIVATE_KEY in Vercel).";
   try {
     loadAppKey(pem);
     return null;

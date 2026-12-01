@@ -78,7 +78,7 @@ export function Controls({ vin, name, snap, logging, asleep, f, onDone }: {
       // No answer at all: the request may have reached the server and the car anyway.
       const lost = changesCar && (!(e instanceof ApiError) || e.status === NO_ANSWER);
       setResult({ label, answer: lost
-        ? { outcome: "maybe", detail: "TeslaLink's server didn't answer, so the command may or may not have run. Check the car and Recent before sending it again." }
+        ? { outcome: "maybe", detail: "FZERO's server didn't answer, so the command may or may not have run. Check the car and Recent before sending it again." }
         : { outcome: "error", detail: (e as Error).message } });
     } finally {
       setBusy(null);
@@ -106,7 +106,7 @@ export function Controls({ vin, name, snap, logging, asleep, f, onDone }: {
 
   const asleepWords = logging
     ? "The car is asleep. Commands need it awake: wake it, then try again."
-    : "Logging is paused for this car, so TeslaLink can't wake it or read it. Turn logging on in Settings › Tesla accounts first.";
+    : "Logging is paused for this car, so FZERO can't wake it or read it. Turn logging on in Settings › Tesla accounts first.";
 
   return (
     <Panel title="Controls" aside={<span className="caption">Each tap is one signed command</span>}>
@@ -169,11 +169,11 @@ export function Controls({ vin, name, snap, logging, asleep, f, onDone }: {
 
       <div className="controls__row">
         <Button variant="ghost" className="tl-btn--sm" icon="key" disabled={!data.ready || busy != null}
-          title="Asks the car whether it knows TeslaLink's key. Nothing changes on the car."
+          title="Asks the car whether it knows FZERO's key. Nothing changes on the car."
           onClick={() => void run("Check connection", false, () => api.checkConnection(vin))}>
           {busy === "Check connection" ? "Checking…" : "Check connection"}
         </Button>
-        <a className="caption" href={data.pairingUrl} target="_blank" rel="noreferrer">Add TeslaLink's key to a car</a>
+        <a className="caption" href={data.pairingUrl} target="_blank" rel="noreferrer">Add FZERO's key to a car</a>
       </div>
 
       {data.history.length > 0 && (
@@ -211,7 +211,7 @@ function Answer({ label, answer, pairingUrl, asleepWords, wake }: {
   if (outcome === "not_paired") {
     return (
       <Notice tone="amber">
-        The car doesn't know TeslaLink's key yet. On your phone, open <a href={pairingUrl} target="_blank" rel="noreferrer">{pairingUrl.replace(/^https:\/\//, "")}</a> and
+        The car doesn't know FZERO's key yet. On your phone, open <a href={pairingUrl} target="_blank" rel="noreferrer">{pairingUrl.replace(/^https:\/\//, "")}</a> and
         approve it in the Tesla app, then try again.
       </Notice>
     );

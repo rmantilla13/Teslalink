@@ -65,7 +65,7 @@ describe("FleetTransport: the request (§7.1)", () => {
     expect(header(c, "authorization")).toBe("Bearer tok1");
     expect(header(c, "content-type")).toBe("application/json");
     expect(header(c, "accept")).toBe("*/*");
-    expect(header(c, "user-agent")).toMatch(/^TeslaLink\//);
+    expect(header(c, "user-agent")).toMatch(/^FZERO\//);
     expect(statuses).toEqual([200]);
   });
 

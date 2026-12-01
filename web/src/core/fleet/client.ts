@@ -97,7 +97,7 @@ export class FleetClient implements VehicleDataSource {
         if (!retried) return this.get<T>(path, query, kind, true, body);
         throw new FleetError("token_expired", "Tesla needs you to sign in again.", 401);
       case 408: throw new FleetError("vehicle_unavailable", "The car is asleep or offline.", 408);
-      case 412: throw new FleetError("not_registered_in_region", "TeslaLink isn't registered in this Tesla region yet.", 412, null, text.slice(0, 500));
+      case 412: throw new FleetError("not_registered_in_region", "FZERO isn't registered in this Tesla region yet.", 412, null, text.slice(0, 500));
       case 421: throw new FleetError("wrong_region", "This Tesla account lives in another region.", 421, null, text.slice(0, 500));
       case 429: {
         const after = Number(res.headers.get("retry-after"));

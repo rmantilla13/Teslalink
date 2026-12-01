@@ -84,7 +84,7 @@ export function Connection({ email }: { email: string | null }) {
         {error && <Notice tone="taillight">{error}</Notice>}
         {info && <Notice tone="charge">{info}</Notice>}
         {!data ? (!error && <span className="caption">Loading…</span>) : data.accounts.length === 0 ? (
-          <Empty glyph="link" title="No Tesla account linked">Link one to start logging its cars. TeslaLink reads data and lets the car sleep; it wakes a car only when you press Wake.</Empty>
+          <Empty glyph="link" title="No Tesla account linked">Link one to start logging its cars. FZERO reads data and lets the car sleep; it wakes a car only when you press Wake.</Empty>
         ) : (
           <div className="rows" style={{ margin: "0 calc(-1 * var(--space-4))" }}>
             {data.accounts.map((a) => (
@@ -236,7 +236,7 @@ function KeyList({ result }: { result: KeysResponse | string | undefined }) {
     <span className="row__sub" style={{ display: "flex", flexDirection: "column", gap: 2, whiteSpace: "normal" }}>
       {result.cars.map((c) => (
         <span key={c.vin}>
-          {c.displayName}: {c.paired ? "TeslaLink's key is on the car" : c.paired === false ? "no TeslaLink key yet" : "Tesla didn't say"}
+          {c.displayName}: {c.paired ? "FZERO's key is on the car" : c.paired === false ? "no FZERO key yet" : "Tesla didn't say"}
           {c.protocolRequired ? " · signed commands only" : ""}
         </span>
       ))}
@@ -262,7 +262,7 @@ function Costs({ data }: { data: AccountsResponse }) {
       </div>
       <span className="caption">
         Tesla bills its API per request ($0.002 for each reading, $0.02 for a wake, $0.001 for each signed command message) and gives every developer account a $10 monthly credit.
-        TeslaLink never wakes your car on its own, reads it often only while it drives or charges, and lets it sleep otherwise.
+        FZERO never wakes your car on its own, reads it often only while it drives or charges, and lets it sleep otherwise.
       </span>
     </Panel>
   );

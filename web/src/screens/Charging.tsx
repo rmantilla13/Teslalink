@@ -68,7 +68,7 @@ export function Charging() {
         <StatTile label="Fast charging" value={dcShare == null ? "–" : `${Math.round(dcShare * 100)}%`} note="of energy added" />
       </div>
       {groups.size === 0 && !live ? (
-        <Panel><Empty glyph="charging" title="No charging sessions yet">Sessions appear here once the car has charged with TeslaLink connected.</Empty></Panel>
+        <Panel><Empty glyph="charging" title="No charging sessions yet">Sessions appear here once the car has charged with FZERO connected.</Empty></Panel>
       ) : (
         <div>
           {[...groups.entries()].map(([key, list]) => (

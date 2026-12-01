@@ -15,13 +15,27 @@ h1, h2, h3, p { margin: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 :focus-visible { outline: 2px solid var(--ion); outline-offset: 2px; }
 
+/* The FZERO wordmark (ui/Brand.tsx): light-to-mid steel lit from above, dark steel in Daylight,
+   over the logo's light bar. Same theme selectors as tokens.css, which is generated and stays untouched. */
+:root { --brand-steel-1: #f2f5f7; --brand-steel-2: #b9c1c8; --brand-steel-3: #8a939b; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) { --brand-steel-1: #5b646c; --brand-steel-2: #2a3036; --brand-steel-3: #0d1114; }
+}
+:root[data-theme="light"] { --brand-steel-1: #5b646c; --brand-steel-2: #2a3036; --brand-steel-3: #0d1114; }
+.wordmark { display: inline-flex; flex-direction: column; gap: 8px; flex: none; line-height: 0; color: var(--ink); }
+.wordmark svg { display: block; }
+.wordmark__bar { display: block; height: 2px; background: var(--lightbar); box-shadow: var(--glow-lightbar); }
+@media (forced-colors: active) {
+  .wordmark path { fill: CanvasText; }
+  .wordmark__bar { background: CanvasText; box-shadow: none; }
+}
+
 /* Shell */
 .app { min-height: 100dvh; display: grid; grid-template-columns: 260px minmax(0, 1fr); }
 .sidebar { position: sticky; top: 0; height: 100dvh; overflow-y: auto; background: color-mix(in srgb, var(--surface-1) 45%, var(--ground));
   border-right: 1px solid var(--edge); padding: var(--space-8) var(--space-4); display: flex; flex-direction: column; gap: 28px; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 var(--space-2); color: var(--ink); text-decoration: none; }
+.brand { display: flex; align-self: flex-start; padding: 0 var(--space-2); color: var(--ink); text-decoration: none; }
 .brand:hover { text-decoration: none; }
-.brand__name { font: 600 20px/24px var(--font-display); }
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav__link { --cut: var(--chamfer-sm); position: relative; display: flex; align-items: center; gap: var(--space-3); padding: 10px 12px;
   color: var(--ink-muted); font: 600 15px/20px var(--font-sans); text-decoration: none; }

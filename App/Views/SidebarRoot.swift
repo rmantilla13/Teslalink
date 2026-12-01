@@ -1,7 +1,7 @@
 import SwiftUI
 import TeslaLinkCore
 
-/// iPad (regular width) layout: a steel sidebar with the mark, sections and the user's cars.
+/// iPad (regular width) layout: a steel sidebar with the wordmark, sections and the user's cars.
 struct SidebarRoot: View {
     @Environment(AppModel.self) private var model
     @State private var section: AppSection? = DebugLaunch.section ?? .car
@@ -9,11 +9,10 @@ struct SidebarRoot: View {
     var body: some View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: TL.Space.s8) {
-                HStack(spacing: TL.Space.s2) {
-                    TeslaLinkMark().frame(width: 42)
-                    Text("TeslaLink").font(TL.Typeface.display(20)).foregroundStyle(TL.Palette.ink)
-                }
-                .padding(.horizontal, TL.Space.s2)
+                FZEROWordmark(lightBar: true)
+                    .frame(width: 104)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, TL.Space.s2)
 
                 VStack(spacing: 2) {
                     ForEach(AppSection.allCases) { s in
@@ -54,9 +53,23 @@ struct SidebarRoot: View {
             .toolbar(.hidden, for: .navigationBar)
         } detail: {
             NavigationStack { (section ?? .car).rootView }
+                .environment(\.showSection, ShowSectionAction { section = $0 })
         }
         .tint(TL.Palette.ion)
     }
+}
+
+/// Moves to another section ("See all" on the Car screen).
+struct ShowSectionAction {
+    let action: @MainActor (AppSection) -> Void
+
+    @MainActor func callAsFunction(_ section: AppSection) { action(section) }
+}
+
+extension EnvironmentValues {
+    /// Moves to another section, where the layout keeps sections side by side: the iPad's sidebar.
+    /// nil elsewhere; the screens push the section's list instead.
+    @Entry var showSection: ShowSectionAction?
 }
 
 enum AppSection: String, CaseIterable, Identifiable {

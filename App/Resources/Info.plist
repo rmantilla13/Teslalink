@@ -2,12 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>BGTaskSchedulerPermittedIdentifiers</key>
-	<array>
-		<string>com.teslalink.refresh</string>
-	</array>
+	<key>AuthRedirectURI</key>
+	<string>$(AUTH_REDIRECT_URI)</string>
 	<key>CFBundleDisplayName</key>
-	<string>TeslaLink</string>
+	<string>FZERO</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -17,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,17 +26,15 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>1</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Allow "Always" so TeslaLink can notice when a drive starts and log it without you opening the app.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>TeslaLink records a detailed GPS track of your drives when your phone is in the car.</string>
-	<key>TeslaClientID</key>
-	<string>$(TESLA_CLIENT_ID)</string>
-	<key>TeslaClientSecret</key>
-	<string>$(TESLA_CLIENT_SECRET)</string>
-	<key>TeslaRedirectURI</key>
-	<string>$(TESLA_REDIRECT_URI)</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>ServerOrigin</key>
+	<string>$(SERVER_ORIGIN)</string>
+	<key>SupabasePublishableKey</key>
+	<string>$(SUPABASE_PUBLISHABLE_KEY)</string>
+	<key>SupabaseURL</key>
+	<string>$(SUPABASE_URL)</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>ChakraPetch-Medium.ttf</string>
@@ -53,11 +49,6 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<true/>
 	</dict>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>location</string>
-		<string>fetch</string>
-	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

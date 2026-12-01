@@ -3,63 +3,75 @@ import MapKit
 import SwiftUI
 import TeslaLinkCore
 
+/// Drives: this week's numbers, then every drive grouped by day (Drives artboard;
+/// web/src/screens/Drives.tsx).
 struct DrivesView: View {
+    /// The screen this was pushed from ("Car"); nil on the Drives tab itself.
+    var backTitle: String?
     @Environment(AppModel.self) private var model
     @Environment(\.tabIsActive) private var tabIsActive
     /// Set on the open Duo: a row selects into the right pane instead of pushing.
     @Environment(\.paneSelection) private var pane
     @State private var drives: [Drive] = []
-    @State private var fences: [RecordID: String] = [:]
+    @State private var fences: [RecordID: Geofence] = [:]
+    @State private var loadedVIN: String?
+    /// How far back the list goes; "Show earlier drives" adds 90 days.
+    @State private var days = 60
+
+    private struct Key: Equatable {
+        var vin: String
+        var version: Int
+        var days: Int
+    }
 
     var body: some View {
         let f = Fmt(model.settings.units)
-        let week = drives.filter { !$0.isOpen && $0.startDate >= Calendar.current.date(byAdding: .day, value: -7, to: Date())! }
+        let vehicle = model.selectedVehicle
+        let state = model.status(for: vehicle?.vin ?? "").state
+        let shown = loadedVIN == vehicle?.vin ? drives : []
+        let weekStart = Date().addingTimeInterval(-7 * 86_400)
+        let week = shown.filter { $0.startDate >= weekStart && !$0.isOpen }
         let weekStats = PeriodStats(drives: week, charges: [])
-        let typical = weekStats.efficiencyWhPerKm ?? PeriodStats(drives: drives.filter { !$0.isOpen }, charges: []).efficiencyWhPerKm
+        let typical = DriveRow.typicalEfficiency(shown)
 
-        // Drives artboard: a week summary, then chamfered day groups of rows split by 1 px rules.
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                ScreenHeader(title: "Drives")
-                if drives.isEmpty {
-                    ContentUnavailableView("No drives yet", systemImage: "road.lanes",
-                                           description: Text("Drives are logged automatically. Keep location set to Always for the most detail."))
-                } else {
-                    Card(title: "") {
-                        HStack(alignment: .top, spacing: TL.Space.s3) {
-                            Metric(label: "This week", value: f.distance(weekStats.distanceKm, digits: 0)).frame(maxWidth: .infinity, alignment: .leading)
-                            Metric(label: "Energy", value: f.energy(weekStats.energyUsedKwh)).frame(maxWidth: .infinity, alignment: .leading)
-                            Metric(label: "Average", value: f.efficiency(whPerKm: weekStats.efficiencyWhPerKm), tone: TL.Palette.charge)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                ScreenHeader(back: backTitle, label: vehicle?.displayName, title: "Drives")
+                TileGrid {
+                    StatTile(title: "This week", value: f.distance(weekStats.distanceKm, digits: 0))
+                    StatTile(title: "Drives", value: "\(week.count)")
+                    StatTile(title: "Energy", value: f.energy(weekStats.energyUsedKwh))
+                    StatTile(title: "Efficiency", value: f.efficiency(whPerKm: weekStats.efficiencyWhPerKm), tone: TL.Palette.charge)
                 }
-                ForEach(groupedByDay, id: \.0) { day, items in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(dayTitle(day)).tlLabel().foregroundStyle(TL.Palette.ink)
-                        Spacer()
-                        Text(f.distance(items.compactMap(\.distanceKm).reduce(0, +))).font(TL.Typeface.mono(12)).foregroundStyle(TL.Palette.inkMuted)
+                if shown.isEmpty {
+                    Card(title: "", lightbar: false) {
+                        EmptyNote(symbol: "road.lanes", title: "No drives yet",
+                                  text: "Drives appear here after the car has been driven with FZERO connected.")
                     }
-                    .padding(.top, 6)
-                    .padding(.horizontal, 2)
-                    RowGroup {
-                        ForEach(items) { d in
-                            let row = DriveRow(drive: d, fences: fences, f: f, typicalWhPerKm: typical)
-                                .tlRow(highlight: d.isOpen ? TL.Palette.ion : nil, selected: pane?.drive?.id == d.id)
-                            Group {
-                                if let pane {
-                                    Button { pane.drive = d } label: { row }
-                                        .accessibilityAddTraits(pane.drive?.id == d.id ? .isSelected : [])
-                                } else {
-                                    NavigationLink(value: d) { row }
+                } else {
+                    ForEach(groupedByDay(shown), id: \.0) { day, items in
+                        DayHeader(title: Glance.dayLabel(day, long: true), total: f.distance(items.compactMap(\.distanceKm).reduce(0, +)))
+                        RowGroup {
+                            ForEach(items) { d in
+                                let live = ServerCarStatus.driveIsLive(d, state: state)
+                                let row = DriveRow(drive: d, fences: fences, f: f, typicalWhPerKm: typical, live: live)
+                                    .tlRow(highlight: live ? TL.Palette.ion : nil, selected: pane?.drive?.id == d.id)
+                                Group {
+                                    if let pane {
+                                        Button { pane.drive = d } label: { row }
+                                            .accessibilityAddTraits(pane.drive?.id == d.id ? .isSelected : [])
+                                    } else {
+                                        NavigationLink(value: d) { row }
+                                    }
                                 }
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Delete drive", systemImage: "trash", role: .destructive) { Task { await delete([d]) } }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
+                    Button("Show earlier drives") { days += 90 }
+                        .buttonStyle(.tlGhost)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, TL.Space.s2)
                 }
             }
             .padding(.horizontal, TL.Space.s4)
@@ -70,66 +82,72 @@ struct DrivesView: View {
         .tlScreen()
         .navigationDestination(for: Drive.self) { DriveDetailView(drive: $0) }
         // Pauses while another tab is in front (PhoneRoot keeps this one alive).
-        .task(id: tabIsActive ? model.dataVersion : -1) { if tabIsActive { await load() } }
-        .refreshable { await load() }
+        .task(id: loadKey) { if let key = loadKey { await load(key) } }
+        .refreshable { if let key = loadKey { await load(key) } }
         .onChange(of: pane != nil, initial: true) { _, _ in syncSelection() }
     }
 
+    private var loadKey: Key? {
+        guard tabIsActive, let vin = model.selectedVehicle?.vin else { return nil }
+        return Key(vin: vin, version: model.dataVersion, days: days)
+    }
+
     /// Open Duo: keep the right pane on a current copy of the selected drive (it may still be
-    /// growing, or deleted), defaulting to the newest.
+    /// growing), defaulting to the newest.
     private func syncSelection() {
-        guard let pane, !drives.isEmpty else { return }   // nothing loaded yet: keep the selection
+        guard let pane else { return }
+        let vin = model.selectedVehicle?.vin
+        // Another car's drive (picked before a switch) never stays in the pane.
+        if let picked = pane.drive, picked.vin != vin { pane.drive = nil }
+        // This car's drives not loaded yet (the list may still be the last car's): keep the selection.
+        guard loadedVIN == vin, !drives.isEmpty else { return }
         pane.drive = drives.first { $0.id == pane.drive?.id } ?? drives.first
     }
 
-    private func dayTitle(_ day: Date) -> String {
-        let cal = Calendar.current
-        if cal.isDateInToday(day) { return "Today" }
-        if cal.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).day().month())
-    }
-
-    private var groupedByDay: [(Date, [Drive])] {
+    private func groupedByDay(_ drives: [Drive]) -> [(Date, [Drive])] {
         let cal = Calendar.current
         return Dictionary(grouping: drives) { cal.startOfDay(for: $0.startDate) }
             .sorted { $0.key > $1.key }
             .map { ($0.key, $0.value.sorted { $0.startDate > $1.startDate }) }
     }
 
-    private func load() async {
-        guard let vin = model.selectedVehicle?.vin else { return }
-        drives = (try? await model.store.drives(vin: vin, limit: 500)) ?? []
-        fences = Dictionary(uniqueKeysWithValues: ((try? await model.store.geofences()) ?? []).compactMap { g in g.id.map { ($0, g.name) } })
+    private func load(_ key: Key) async {
+        let source = model.source
+        async let list = (try? await source.drives(vin: key.vin, from: Date().addingTimeInterval(-Double(key.days) * 86_400))) ?? []
+        async let places = (try? await source.geofences()) ?? []
+        let (fresh, freshFences) = await (list, places)
+        guard !Task.isCancelled else { return }
+        drives = fresh.sorted { $0.startDate > $1.startDate }
+        fences = ServerCarStatus.fenceMap(freshFences)
+        loadedVIN = key.vin
         syncSelection()
-    }
-
-    private func delete(_ items: [Drive]) async {
-        for d in items { if let id = d.id { try? await model.store.deleteDrive(id: id) } }
-        model.markDataChanged()
     }
 }
 
+/// One drive: its route sketch, from → to, when and how long, distance and efficiency.
 struct DriveRow: View {
     let drive: Drive
-    let fences: [RecordID: String]
+    let fences: [RecordID: Geofence]
     let f: Fmt
     var typicalWhPerKm: Double?
+    /// The drive in progress (open while the car drives).
+    var live = false
 
     var body: some View {
         HStack(spacing: TL.Space.s3) {
-            RouteThumbnail(drive: drive)
+            RouteThumbnail(drive: drive, live: live)
             VStack(alignment: .leading, spacing: 2) {
                 title.font(TL.Typeface.bodyStrong).foregroundStyle(TL.Palette.ink).lineLimit(1)
-                meta.font(TL.Typeface.caption).foregroundStyle(TL.Palette.inkMuted).lineLimit(1)
+                Text(meta).font(TL.Typeface.caption).foregroundStyle(TL.Palette.inkMuted).lineLimit(1)
             }
             Spacer(minLength: TL.Space.s2)
-            if drive.isOpen {
-                Text("LIVE").tlLabel().foregroundStyle(TL.Palette.onIon)
+            if live {
+                Text("Live").tlLabel().foregroundStyle(TL.Palette.onIon)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(ChamferedRectangle(cut: 4).fill(TL.Palette.ion))
             } else {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(f.distance(drive.distanceKm)).font(TL.Typeface.display(17, .medium)).monospacedDigit().foregroundStyle(TL.Palette.ink)
+                    Metric.withUnit(f.distance(drive.distanceKm)).font(TL.Typeface.display(17, .medium)).monospacedDigit().foregroundStyle(TL.Palette.ink)
                     Text(efficiencyText).font(TL.Typeface.mono(12)).foregroundStyle(efficiencyColor)
                 }
             }
@@ -139,21 +157,16 @@ struct DriveRow: View {
     }
 
     private var title: Text {
-        if drive.isOpen {
-            return Text(place(drive.startGeofenceID, drive.startAddress)) + Text(" → ").foregroundColor(TL.Palette.edgeStrong)
-                + Text("driving").foregroundColor(TL.Palette.inkMuted)
-        }
-        return Text(place(drive.startGeofenceID, drive.startAddress)) + Text(" → ").foregroundColor(TL.Palette.edgeStrong)
-            + Text(place(drive.endGeofenceID, drive.endAddress))
+        let from = ServerCarStatus.placeName(geofenceID: drive.startGeofenceID, address: drive.startAddress, fences: fences)
+        let arrow = Text(" → ").foregroundColor(TL.Palette.edgeStrong)
+        if live { return Text(from) + arrow + Text("Driving now").foregroundColor(TL.Palette.ion) }
+        return Text(from) + arrow + Text(ServerCarStatus.placeName(geofenceID: drive.endGeofenceID, address: drive.endAddress, fences: fences))
     }
 
-    private var meta: Text {
-        let time = drive.startDate.formatted(date: .omitted, time: .shortened)
-        if drive.isOpen { return Text("\(time) · \(f.distance(drive.distanceKm)) so far") }
-        if drive.isInferred { return Text(Image(systemName: "questionmark.circle")) + Text(" Reconstructed · app was closed") }
-        var parts = [time, f.duration(minutes: drive.durationMin)]
-        if let up = drive.ascentM, up >= 100 { parts.append("↑ \(f.elevation(up))") }
-        return Text(parts.joined(separator: " · "))
+    private var meta: String {
+        let time = Glance.clock(drive.startDate)
+        if live { return "\(time) · \(f.distance(drive.distanceKm)) so far" }
+        return "\(time) · \(f.duration(minutes: drive.durationMin))" + (drive.isInferred ? " · reconstructed" : "")
     }
 
     private var efficiencyText: String {
@@ -161,19 +174,23 @@ struct DriveRow: View {
         return (drive.isInferred ? "≈" : "") + f.efficiency(whPerKm: e)
     }
 
-    /// Green when better than your typical consumption, amber when clearly worse.
+    /// Green at or under the car's typical drive, amber when well above it.
     private var efficiencyColor: Color {
         guard let e = drive.efficiencyWhPerKm, !drive.isInferred, let typical = typicalWhPerKm else { return TL.Palette.inkMuted }
-        if e <= typical { return TL.Palette.charge }
-        if e > typical * 1.08 { return TL.Palette.amber }
-        return TL.Palette.ink
+        if e <= typical * 1.05 { return TL.Palette.charge }
+        if e > typical * 1.12 { return TL.Palette.amber }
+        return TL.Palette.inkMuted
     }
 
-    private func place(_ fence: RecordID?, _ address: String?) -> String {
-        fence.flatMap { fences[$0] } ?? address ?? "Unknown"
+    /// The median efficiency of the drives, the yardstick for colouring a drive's efficiency.
+    static func typicalEfficiency(_ drives: [Drive]) -> Double? {
+        let v = drives.compactMap(\.efficiencyWhPerKm).sorted()
+        return v.isEmpty ? nil : v[v.count / 2]
     }
 }
 
+/// One drive: the route coloured by speed (or power, or elevation), the summary, and speed, power
+/// and elevation over the drive (Drive artboard; web/src/screens/DriveDetail.tsx).
 struct DriveDetailView: View {
     @Environment(AppModel.self) private var model
     let drive: Drive
@@ -181,32 +198,27 @@ struct DriveDetailView: View {
     var backTitle: String? = "Drives"
     @Environment(\.paneSelection) private var pane
     @Environment(\.dismiss) private var dismiss
+    /// The drive as last read: a drive in progress grows with each reading.
+    @State private var current: Drive?
     @State private var positions: [Position] = []
-    @State private var fences: [RecordID: String] = [:]
-    @State private var colorBy: ColorBy = .speed
+    @State private var fences: [RecordID: Geofence] = [:]
+    @State private var colorBy: RouteColoring = .speed
 
-    enum ColorBy: String, CaseIterable { case speed = "Speed", power = "Power", elevation = "Elevation" }
+    private struct Key: Equatable {
+        var id: RecordID?
+        var version: Int
+    }
 
     var body: some View {
         let f = Fmt(model.settings.units)
+        let d = current ?? drive
+        let live = ServerCarStatus.driveIsLive(d, state: model.status(for: d.vin).state)
         ScrollView {
             VStack(spacing: TL.Space.s4) {
-                header
-                routeMap(f)
-                // The legend sits under the map: inside it, it collided with the Maps attribution.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: TL.Space.s4) {
-                        TLSegmented(options: ColorBy.allCases, selection: $colorBy) { $0.rawValue }
-                        Spacer(minLength: 0)
-                        legend(f).frame(maxWidth: 150)
-                    }
-                    VStack(alignment: .leading, spacing: TL.Space.s3) {
-                        TLSegmented(options: ColorBy.allCases, selection: $colorBy) { $0.rawValue }
-                        legend(f)
-                    }
-                }
-                summary(f)
-                charts(f)
+                ScreenHeader(back: backTitle, label: Glance.span(d.startDate, d.endDate), title: routeTitle(d, live: live), titleSize: 30)
+                route(d, live: live, f: f)
+                summary(d, live: live, f: f)
+                charts(live: live, f: f)
             }
             .padding(.horizontal, TL.Space.s4)
             .padding(.bottom, TL.Space.s6)
@@ -222,13 +234,73 @@ struct DriveDetailView: View {
                 dismiss()
             }
         }
-        .task(id: model.dataVersion) {
-            if let id = drive.id { positions = (try? await model.store.positions(driveID: id)) ?? [] }
-            fences = Dictionary(uniqueKeysWithValues: ((try? await model.store.geofences()) ?? []).compactMap { g in g.id.map { ($0, g.name) } })
+        .task(id: Key(id: drive.id, version: model.dataVersion)) { await load() }
+    }
+
+    private func load() async {
+        guard let id = drive.id else { return }
+        let source = model.source
+        async let fresh = try? await source.drive(id: id)
+        async let route = (try? await source.positions(driveID: id)) ?? []
+        async let places = (try? await source.geofences()) ?? []
+        let (d, p, g) = await (fresh, route, places)
+        guard !Task.isCancelled else { return }
+        if let d { current = d }
+        positions = p
+        fences = ServerCarStatus.fenceMap(g)
+    }
+
+    /// "Home → Work", with "Driving now" while it's the drive in progress.
+    private func routeTitle(_ d: Drive, live: Bool) -> Text {
+        let start = Text(ServerCarStatus.placeName(geofenceID: d.startGeofenceID, address: d.startAddress, fences: fences))
+        let arrow = Text(" → ").foregroundColor(TL.Palette.edgeStrong)
+        let end = live
+            ? Text("Driving now").foregroundColor(TL.Palette.ion)
+            : Text(ServerCarStatus.placeName(geofenceID: d.endGeofenceID, address: d.endAddress, fences: fences))
+        return start + arrow + end
+    }
+
+    private func topSpeed(_ d: Drive) -> Double? {
+        d.speedMaxKmh ?? positions.compactMap(\.speedKmh).max()
+    }
+
+    @ViewBuilder
+    private func route(_ d: Drive, live: Bool, f: Fmt) -> some View {
+        let preview = d.routePreview ?? []
+        if positions.count > 1 || preview.count > 1 {
+            let marks: [MapMark] = [
+                d.startLatitude.flatMap { lat in d.startLongitude.map { MapMark(kind: .start, latitude: lat, longitude: $0) } },
+                live ? nil : d.endLatitude.flatMap { lat in d.endLongitude.map { MapMark(kind: .end, latitude: lat, longitude: $0) } },
+            ].compactMap { $0 }
+            let top = colorBy == .speed ? positions.filter { $0.speedKmh != nil }.max { ($0.speedKmh ?? 0) < ($1.speedKmh ?? 0) } : nil
+            RouteMapView(positions: positions, route: preview, marks: marks, coloring: colorBy,
+                         tag: top.map { RouteMapView.MapTag(latitude: $0.latitude, longitude: $0.longitude, text: f.speed($0.speedKmh)) },
+                         height: 300, cut: TL.Chamfer.lg,
+                         label: "The route, coloured by \(colorBy.rawValue.lowercased())")
+                .id(d.id)
+            if positions.count > 1 {
+                // The legend sits under the map: inside it, it collided with the Maps attribution.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: TL.Space.s4) {
+                        TLSegmented(options: RouteColoring.allCases, selection: $colorBy) { $0.rawValue }
+                        Spacer(minLength: 0)
+                        legend(f).frame(maxWidth: 150)
+                    }
+                    VStack(alignment: .leading, spacing: TL.Space.s3) {
+                        TLSegmented(options: RouteColoring.allCases, selection: $colorBy) { $0.rawValue }
+                        legend(f)
+                    }
+                }
+            }
+        } else {
+            Card(title: "Route") {
+                EmptyNote(symbol: "point.topleft.down.to.point.bottomright.curvepath", title: "No route recorded",
+                          text: "The car didn't report its position during this drive.")
+            }
         }
     }
 
-    /// The heat scale for the route colouring, in the chosen metric's units.
+    /// The heat scale for the route colouring, in the chosen reading's units.
     private func legend(_ f: Fmt) -> some View {
         let (low, high): (String, String) = switch colorBy {
         case .speed: ("0", f.speed(positions.compactMap(\.speedKmh).max()))
@@ -238,94 +310,40 @@ struct DriveDetailView: View {
         return HeatLegend(low: low, high: high)
     }
 
-    /// Same names as the Drives list: a saved place first, then the street address.
-    private func place(_ fence: RecordID?, _ address: String?) -> String? {
-        fence.flatMap { fences[$0] } ?? address
-    }
-
-    private var dateLine: String {
-        let day = drive.startDate.formatted(.dateTime.weekday(.abbreviated).day().month())
-        let from = drive.startDate.formatted(date: .omitted, time: .shortened)
-        let to = drive.endDate.map { " – " + $0.formatted(date: .omitted, time: .shortened) } ?? ""
-        return day + " · " + from + to
-    }
-
-    private var routeTitle: Text {
-        let start = Text(place(drive.startGeofenceID, drive.startAddress) ?? "Start")
-        let arrow = Text(" → ").foregroundColor(TL.Palette.edgeStrong)
-        let end = drive.isOpen
-            ? Text("driving").foregroundColor(TL.Palette.inkMuted)
-            : Text(place(drive.endGeofenceID, drive.endAddress) ?? "End")
-        return start + arrow + end
-    }
-
-    private var header: some View {
-        ScreenHeader(back: backTitle, label: dateLine, title: routeTitle, titleSize: 30)
-    }
-
-    private var topSpeedPosition: Position? {
-        positions.filter { $0.speedKmh != nil }.max { ($0.speedKmh ?? 0) < ($1.speedKmh ?? 0) }
-    }
-
-    private func routeMap(_ f: Fmt) -> some View {
-        Map {
-            // Glow under the route, then the route coloured by the chosen metric.
-            MapPolyline(coordinates: positions.map(\.coordinate))
-                .stroke(TL.Palette.ion.opacity(0.25), style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
-                MapPolyline(coordinates: seg.coords).stroke(seg.color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-            }
-            if let a = positions.first {
-                Annotation("Start", coordinate: a.coordinate) { MapPin(color: TL.Palette.charge) }
-            }
-            if let b = positions.last, !drive.isOpen {
-                Annotation("End", coordinate: b.coordinate) { MapPin(color: TL.Palette.ink) }
-            }
-            if colorBy == .speed, let top = topSpeedPosition {
-                Annotation("Top speed", coordinate: top.coordinate, anchor: .bottom) {
-                    ValueTag(text: f.speed(top.speedKmh), color: TL.Palette.lightbar)
-                }
-            }
-        }
-        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
-        .environment(\.colorScheme, .dark)
-        .frame(height: 300)
-        .clipShape(ChamferedRectangle(cut: TL.Chamfer.lg))
-    }
-
-    private func summary(_ f: Fmt) -> some View {
-        Card(title: "Summary") {
+    private func summary(_ d: Drive, live: Bool, f: Fmt) -> some View {
+        Card(title: live ? "So far" : "Summary") {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 10) {
-                GridRow { Metric(label: "Distance", value: f.distance(drive.distanceKm)); Metric(label: "Duration", value: f.duration(minutes: drive.durationMin)) }
-                GridRow { Metric(label: "Avg speed", value: f.speed(drive.averageSpeedKmh)); Metric(label: "Top speed", value: f.speed(drive.speedMaxKmh)) }
-                GridRow { Metric(label: "Energy", value: f.energy(drive.energyUsedKwh)); Metric(label: "Efficiency", value: f.efficiency(whPerKm: drive.efficiencyWhPerKm)) }
-                GridRow { Metric(label: "Battery", value: batteryLine)
-                          Metric(label: "Range used", value: f.distance(rangeUsed, digits: 0)) }
-                GridRow { Metric(label: "Ascent", value: f.elevation(drive.ascentM)); Metric(label: "Descent", value: f.elevation(drive.descentM)) }
-                GridRow { Metric(label: "Max power", value: f.power(drive.powerMaxKw)); Metric(label: "Max regen", value: f.power(drive.powerMinKw.map { -$0 })) }
-                GridRow { Metric(label: "Outside", value: f.temperature(drive.outsideTempAvgC)); Metric(label: "Inside", value: f.temperature(drive.insideTempAvgC)) }
+                GridRow { Metric(label: "Distance", value: f.distance(d.distanceKm)); Metric(label: "Duration", value: f.duration(minutes: d.durationMin)) }
+                GridRow { Metric(label: "Avg speed", value: f.speed(d.averageSpeedKmh)); Metric(label: "Top speed", value: f.speed(topSpeed(d))) }
+                GridRow { Metric(label: "Energy", value: f.energy(d.energyUsedKwh))
+                          Metric(label: "Efficiency", value: f.efficiency(whPerKm: d.efficiencyWhPerKm), tone: TL.Palette.charge) }
+                GridRow { Readout(label: "Battery", value: batteryLine(d)); Metric(label: "Range used", value: f.distance(rangeUsed(d), digits: 0)) }
+                GridRow { Metric(label: "Ascent", value: f.elevation(d.ascentM)); Metric(label: "Descent", value: f.elevation(d.descentM)) }
+                GridRow { Metric(label: "Max power", value: f.power(d.powerMaxKw)); Metric(label: "Max regen", value: f.power(d.powerMinKw.map { -$0 })) }
+                GridRow { Metric(label: "Outside", value: f.temperature(d.outsideTempAvgC)); Metric(label: "Inside", value: f.temperature(d.insideTempAvgC)) }
+                GridRow { Metric(label: "Odometer", value: f.distance(d.endOdometerKm ?? d.startOdometerKm, digits: 0)); Color.clear.frame(height: 1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if drive.isInferred {
-                Label("Reconstructed from before/after readings; the route and timing are approximate.", systemImage: "info.circle")
+            if d.isInferred {
+                Label("Reconstructed from sparse readings: the server wasn't following the car while it drove.", systemImage: "info.circle")
                     .font(TL.Typeface.caption).foregroundStyle(TL.Palette.inkMuted)
             }
         }
     }
 
     @ViewBuilder
-    private func charts(_ f: Fmt) -> some View {
+    private func charts(live: Bool, f: Fmt) -> some View {
         let speed = positions.compactMap { p in p.speedKmh.map { TLPoint(x: p.timestamp, y: f.km($0)) } }
         if speed.count > 2 {
             Card(title: "Speed", lightbar: false, aside: AnyView(ChartUnit(text: f.speedUnit))) {
-                TLLineChart(points: speed, color: TL.Palette.ion, height: 150)
+                TLLineChart(points: speed, color: TL.Palette.ion, liveEnd: live, height: 150)
             }
         }
         let power = positions.filter { $0.powerKw != nil && $0.source != .phone }
         if power.count > 2 {
             Card(title: "Power", lightbar: false,
                  aside: AnyView(ChartLegend(items: [("Drive", TL.Palette.ion), ("Regen", TL.Palette.charge)]))) {
-                // Thin square bars (one per sample) on a range that fits the drive, split at zero.
+                // Thin square bars (one per reading) on a range that fits the drive, split at zero.
                 let kw = power.compactMap(\.powerKw)
                 let top = TLLineChart<Date>.niceCeiling(max(kw.max() ?? 10, 10) * 1.05)
                 let bottom = -TLLineChart<Date>.niceCeiling(max(-(kw.min() ?? 0), 10) * 1.05)
@@ -338,6 +356,7 @@ struct DriveDetailView: View {
                 .tlChartAxes()
                 .chartYScale(domain: bottom...top)
                 .frame(height: 130)
+                .accessibilityLabel("Power drawn and regenerated over the drive, in kilowatts")
             }
         }
         let metres = positions.compactMap(\.elevationM)
@@ -353,76 +372,13 @@ struct DriveDetailView: View {
         }
     }
 
-    private var batteryLine: String {
-        let a = drive.startBatteryLevel.map { "\($0)%" } ?? "–"
-        let b = drive.endBatteryLevel.map { "\($0)%" } ?? "–"
-        return a + " → " + b
+    private func batteryLine(_ d: Drive) -> String {
+        guard let a = d.startBatteryLevel else { return "–" }
+        return "\(a)% → " + (d.endBatteryLevel.map { "\($0)%" } ?? "–")
     }
 
-    private var rangeUsed: Double? {
-        guard let a = drive.startRatedRangeKm, let b = drive.endRatedRangeKm else { return nil }
+    private func rangeUsed(_ d: Drive) -> Double? {
+        guard let a = d.startRatedRangeKm, let b = d.endRatedRangeKm else { return nil }
         return a - b
-    }
-
-    /// Splits the track into short runs coloured by the chosen metric.
-    /// Route heat scale: edge-strong → ion → lightbar.
-    static func heat(_ t: Double) -> Color {
-        let stops: [(Double, (Double, Double, Double))] = [(0, (0.40, 0.44, 0.48)), (0.5, (0.30, 0.79, 1.0)), (1, (0.91, 0.97, 1.0))]
-        let x = max(0, min(1, t))
-        let (a, b) = x < 0.5 ? (stops[0], stops[1]) : (stops[1], stops[2])
-        let u = (x - a.0) / (b.0 - a.0)
-        return Color(red: a.1.0 + (b.1.0 - a.1.0) * u, green: a.1.1 + (b.1.1 - a.1.1) * u, blue: a.1.2 + (b.1.2 - a.1.2) * u)
-    }
-
-    private var segments: [(coords: [CLLocationCoordinate2D], color: Color)] {
-        let pts = positions
-        guard pts.count > 1 else { return [] }
-        let values: [Double?] = pts.map {
-            switch colorBy {
-            case .speed: $0.speedKmh
-            case .power: $0.powerKw
-            case .elevation: $0.elevationM
-            }
-        }
-        let known = values.compactMap { $0 }
-        let lo = known.min() ?? 0, hi = max(known.max() ?? 1, lo + 1)
-        var out: [(coords: [CLLocationCoordinate2D], color: Color)] = []
-        for i in 1..<pts.count {
-            let v = values[i] ?? values[i - 1]
-            let t = v.map { ($0 - lo) / (hi - lo) } ?? 0.5
-            out.append(([pts[i - 1].coordinate, pts[i].coordinate], Self.heat(t)))
-        }
-        return out
-    }
-}
-
-extension Position {
-    var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
-}
-
-/// Chamfered square marker for route start and end.
-struct MapPin: View {
-    let color: Color
-    var body: some View {
-        ChamferedRectangle(cut: 3)
-            .fill(color)
-            .frame(width: 12, height: 12)
-            .shadow(color: color.opacity(0.6), radius: 6)
-    }
-}
-
-/// The route heat scale shown under the map.
-struct HeatLegend: View {
-    let low: String
-    let high: String
-    var body: some View {
-        HStack(spacing: TL.Space.s2) {
-            Text(low)
-            LinearGradient(colors: [DriveDetailView.heat(0), DriveDetailView.heat(0.5), DriveDetailView.heat(1)], startPoint: .leading, endPoint: .trailing)
-                .frame(height: 3)
-            Text(high)
-        }
-        .font(TL.Typeface.mono(10))
-        .foregroundStyle(TL.Palette.inkMuted)
     }
 }

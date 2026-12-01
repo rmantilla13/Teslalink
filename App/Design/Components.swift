@@ -112,7 +112,7 @@ struct StatTile: View {
 
 /// Logger state as glyph + word, tinted by state.
 struct StateChip: View {
-    let state: LoggerState
+    let state: StateRecord.Kind
     var detail: String?
 
     var body: some View {
@@ -241,27 +241,6 @@ extension ButtonStyle where Self == TLButtonStyle {
     static var tlPrimary: TLButtonStyle { TLButtonStyle(variant: .primary) }
     static var tlSecondary: TLButtonStyle { TLButtonStyle(variant: .secondary) }
     static var tlGhost: TLButtonStyle { TLButtonStyle(variant: .ghost) }
-}
-
-/// The TeslaLink mark: a steel wedge over a single light bar.
-struct TeslaLinkMark: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let sx = size.width / 96, sy = size.height / 64
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
-            var wedge = Path()
-            wedge.addLines([pt(4, 44), pt(4, 37), pt(58, 17), pt(92, 29), pt(92, 44)])
-            wedge.closeSubpath()
-            ctx.fill(wedge, with: .color(TL.Palette.steel))
-            var facet = Path()
-            facet.addLines([pt(58, 17), pt(92, 29), pt(92, 44), pt(70, 44)])
-            facet.closeSubpath()
-            ctx.fill(facet, with: .color(TL.Palette.steelDeep))
-            ctx.fill(Path(CGRect(x: 4 * sx, y: 50 * sy, width: 88 * sx, height: 3 * sy)), with: .color(TL.Palette.lightbar))
-        }
-        .aspectRatio(96 / 64, contentMode: .fit)
-        .accessibilityLabel("TeslaLink")
-    }
 }
 
 /// Angular segmented control: the selected option gets `surface-2` and a glowing ion underline.

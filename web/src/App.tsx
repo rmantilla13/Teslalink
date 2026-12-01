@@ -11,6 +11,7 @@ import { DriveDetail } from "./screens/DriveDetail";
 import { Drives } from "./screens/Drives";
 import { Insights } from "./screens/Insights";
 import { LiveCharge } from "./screens/LiveCharge";
+import { Privacy } from "./screens/Privacy";
 import { Settings } from "./screens/Settings";
 import { Welcome } from "./screens/Welcome";
 import { Empty, PageHead, Panel } from "./ui/components";
@@ -56,6 +57,8 @@ export function App() {
     return () => { s.close(); setSource(null); };
   }, [userId]);
 
+  // The privacy policy is public: the app and App Store Connect link to it.
+  if (location.pathname === "/privacy") return <Privacy />;
   if (session === undefined) return null; // reading the saved session: a blink at most
   if (!userId) return <Welcome linkError={linkError} />;
   if (recovering) return <Welcome linkError={null} setPassword={{ email: session?.user.email ?? null, onDone: () => setRecovering(false) }} />;

@@ -1,4 +1,12 @@
-# TeslaLink on the web
+# FZERO on the web
+
+**The site is now called FZERO**, after the owner's wordmark (until then it was TeslaLink, and the
+iOS app VoltLink; both are FZERO now, which also keeps "Tesla" out of the name, see the Tesla
+developer app step below). The FZERO wordmark replaces the old steel-wedge logo in the site's
+headers (`web/src/ui/Brand.tsx`), and the F over the light bar is the favicon and
+apple-touch-icon. Internal names keep "teslalink": the repository, the Xcode target, the bundle
+id, the `teslalink://` scheme, the `teslalink.*` storage keys and the Supabase and Vercel
+projects. The history below uses the names of its time.
 
 Decided 2026-11-29: TeslaLink becomes a web app with a server first, and the iOS app moves
 onto the same server afterwards. This replaces the original brief ("everything on iOS, no

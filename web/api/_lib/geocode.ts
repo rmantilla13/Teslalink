@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { distanceMeters } from "../../src/core/geo.js";
 
 const ENDPOINT = "https://nominatim.openstreetmap.org/reverse";
-const USER_AGENT = "TeslaLink/0.1 (personal car logger; +https://fzero.app)";
+const USER_AGENT = "FZERO/0.1 (personal car logger; +https://fzero.app)";
 const GAP_MS = 1_100;
 
 export interface Place { lat: number; lon: number; address: string; at: number }

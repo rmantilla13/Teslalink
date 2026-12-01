@@ -84,15 +84,9 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-/* ---- Header: mark + name side by side (brand book) ---- */
+/* ---- Header: the FZERO wordmark over its light bar (ui/Brand.tsx, styles in app.css) ---- */
 .wl-head { position: relative; z-index: 2; width: min(1040px, 100% - 48px); margin-inline: auto; padding-top: 28px;
-  display: flex; align-items: center; gap: 12px; }
-.wl-mark { position: relative; display: block; flex: none; line-height: 0; }
-.wl-mark svg { display: block; }
-/* Static glow on the logo's light bar: the rect sits at x 4–92, y 50–53 of the 96×64 viewBox. */
-.wl-mark::after { content: ""; position: absolute; left: 4.1667%; right: 4.1667%; top: 78.125%; height: 4.6875%;
-  box-shadow: var(--glow-lightbar); pointer-events: none; }
-.wl-wordmark { font: 600 22px/24px var(--font-display); color: var(--ink); }
+  display: flex; align-items: center; }
 
 /* ---- Stage: copy left, card right, both standing on the strip ---- */
 .wl-stage { position: relative; z-index: 2; width: min(1040px, 100% - 48px); margin-inline: auto;
@@ -213,9 +207,9 @@
 
 /* ---- Phone (checked at 390 and 320 wide): one column, copy then card, 16px gutters ---- */
 @media (max-width: 760px) {
-  .wl-head { width: calc(100% - 32px); padding-top: 20px; gap: 10px; }
-  .wl-mark svg { width: 36px; height: auto; }
-  .wl-wordmark { font-size: 20px; line-height: 24px; }
+  .wl-head { width: calc(100% - 32px); padding-top: 20px; }
+  .wl-head .wordmark { gap: 7px; }
+  .wl-head .wordmark svg { width: auto; height: 20px; }
   .wl-stage { width: calc(100% - 32px); grid-template-columns: minmax(0, 1fr); row-gap: 28px; padding: 32px 0 24px; }
   .wl-lede { font-size: 16px; line-height: 24px; }
   .wl-card-wrap::before { height: 160px; left: -16px; right: -16px; }
@@ -238,7 +232,7 @@
 
 /* ---- Forced colours ---- */
 @media (forced-colors: active) {
-  .welcome::after, .wl-card-wrap::before, .wl-card-wrap::after, .wl-floor::before, .wl-strip, .wl-mark::after, .wl-card__plate { display: none; }
+  .welcome::after, .wl-card-wrap::before, .wl-card-wrap::after, .wl-floor::before, .wl-strip, .wl-card__plate { display: none; }
   .wl-card { border: 1px solid CanvasText; }
   .wl-metal__static { background: none; color: CanvasText; }
   .welcome .wl-field { border-color: CanvasText; }

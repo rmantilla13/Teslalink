@@ -65,14 +65,14 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
     });
   } catch {
-    throw new ApiError("TeslaLink's server didn't answer. Check the connection and try again.", NO_ANSWER);
+    throw new ApiError("FZERO's server didn't answer. Check the connection and try again.", NO_ANSWER);
   }
   // Only the functions answer JSON. Anything else (a gateway error page, or the site's own page
   // when `npm run dev` serves the site without them) means the server didn't answer at all.
   const body = (res.headers.get("content-type") ?? "").includes("application/json") ? await res.json().catch(() => null) : null;
   if (!body) {
-    throw new ApiError(import.meta.env.DEV ? "TeslaLink's server didn't answer. (npm run dev serves the site only; vercel dev runs the server too.)"
-      : "TeslaLink's server didn't answer. Try again.", NO_ANSWER);
+    throw new ApiError(import.meta.env.DEV ? "FZERO's server didn't answer. (npm run dev serves the site only; vercel dev runs the server too.)"
+      : "FZERO's server didn't answer. Try again.", NO_ANSWER);
   }
   if (!res.ok) throw new ApiError((body as { error?: string }).error ?? `The server answered ${res.status}. Try again.`, res.status);
   return body as T;

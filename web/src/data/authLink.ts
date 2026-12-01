@@ -64,7 +64,7 @@ export function signInErrorMessage(e: { code?: string; status?: number; message:
       return "Too many attempts for now. Wait a few minutes and try again.";
     case "signup_disabled":
     case "otp_disabled":
-      return "That email doesn't have a TeslaLink account, and new sign-ups are turned off.";
+      return "That email doesn't have a FZERO account, and new sign-ups are turned off.";
     default:
       return e.status === 429 ? "Too many attempts for now. Wait a few minutes and try again." : e.message;
   }

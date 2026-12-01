@@ -50,7 +50,7 @@ export function Drives() {
         <StatTile label="Efficiency" value={weekKm > 1 ? f.efficiencyValue((weekKwh * 1000) / weekKm) : "–"} unit={f.efficiencyUnit} tone="charge" />
       </div>
       {drives.length === 0 ? (
-        <Panel><Empty glyph="driving" title="No drives yet">Drives appear here after the car has been driven with TeslaLink connected.</Empty></Panel>
+        <Panel><Empty glyph="driving" title="No drives yet">Drives appear here after the car has been driven with FZERO connected.</Empty></Panel>
       ) : (
         <div>
           {[...groups.entries()].map(([key, list]) => (
